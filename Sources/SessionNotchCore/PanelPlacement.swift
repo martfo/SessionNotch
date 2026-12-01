@@ -343,3 +343,28 @@ public enum MenuBarCheck {
         }
     }
 }
+
+/// S-26: what the Settings window shows for menu detection, from the trust state macOS gives.
+/// The button is always clickable: a click while off asks macOS (the prompt shows only once per app signature)
+/// and then opens the Accessibility pane, so every click has a visible result. While on, it opens the pane only.
+public struct MenuDetectionUI: Equatable, Sendable {
+    public var status: String
+    public var buttonTitle: String
+    public var buttonEnabled: Bool
+    /// Call AXIsProcessTrustedWithOptions with the prompt option before the pane opens.
+    public var asksMacOS: Bool
+    public var opensPane: Bool
+
+    public static let paneURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    public static let help = "If SessionNotch is not in the list, click \"+\" and add build/SessionNotch.app."
+    /// How often the window re-reads the state while it shows (seconds).
+    public static let refreshInterval: Double = 1
+
+    public static func state(granted: Bool) -> MenuDetectionUI {
+        granted
+            ? MenuDetectionUI(status: "Menu detection: on (Accessibility allowed)", buttonTitle: "Open Accessibility settings",
+                              buttonEnabled: true, asksMacOS: false, opensPane: true)
+            : MenuDetectionUI(status: "Menu detection: off (Accessibility not allowed)", buttonTitle: "Allow menu detection…",
+                              buttonEnabled: true, asksMacOS: true, opensPane: true)
+    }
+}

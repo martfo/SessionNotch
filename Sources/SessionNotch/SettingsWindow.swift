@@ -8,11 +8,13 @@ import SessionNotchCore
 final class SettingsWindowController {
     private var window: NSWindow?
     let model: AppModel
+    let menuDetection = MenuDetectionMonitor()
     init(model: AppModel) { self.model = model }
 
     func show() {
         if window == nil {
-            let host = NSHostingController(rootView: SettingsView(model: model, close: { [weak self] in self?.window?.close() }))
+            let host = NSHostingController(rootView: SettingsView(model: model, menuDetection: menuDetection,
+                                                                  close: { [weak self] in self?.window?.close() }))
             let w = NSWindow(contentViewController: host)
             w.title = "SessionNotch Settings"
             w.styleMask = [.titled, .closable]
@@ -20,13 +22,42 @@ final class SettingsWindowController {
             w.setContentSize(NSSize(width: 520, height: 640))
             w.center()
             window = w
+            // S-26: re-read the trust state when the window becomes active, and on a timer while it shows.
+            NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.menuDetection.refresh() }
+            }
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.menuDetection.stop() }
+            }
         }
+        menuDetection.start()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 
     var isVisible: Bool { window?.isVisible == true }
     var contentWindow: NSWindow? { window }
+}
+
+/// S-26: the true trust state for the Settings window. No cached "asked" or "trusted" value: every read asks macOS.
+@MainActor
+final class MenuDetectionMonitor: ObservableObject {
+    @Published private(set) var ui = MenuDetectionUI.state(granted: MenuDetection.granted)
+    private var timer: Timer?
+
+    func refresh() {
+        let next = MenuDetectionUI.state(granted: MenuDetection.granted)
+        if next != ui { ui = next }
+    }
+    func start() {
+        refresh()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: MenuDetectionUI.refreshInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+    func stop() { timer?.invalidate(); timer = nil }
+    func click() { MenuDetection.userClicked(); refresh() }
 }
 
 /// The display choices: nil = the display with the menu bar (S-12).
@@ -46,6 +77,7 @@ struct DisplayChoice: Hashable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var menuDetection: MenuDetectionMonitor
     let close: () -> Void
 
     private var position: Binding<PanelPosition> {
@@ -87,20 +119,19 @@ struct SettingsView: View {
                     Text(verbatim: "The pill sits in the middle of the menu bar. If status items or long app menus reach it, it shrinks to a dot or moves below the bar.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                // S-26 (Rev 3): the grant state, read-only, checked every 2 s while this window shows.
-                TimelineView(.periodic(from: .now, by: 2)) { _ in
-                    let granted = MenuDetection.granted
-                    HStack {
-                        Text(verbatim: granted ? "Menu detection: on (Accessibility allowed)"
-                                               : "Menu detection: off (Accessibility not allowed)")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .accessibilityLabel(granted ? "Menu detection is on" : "Menu detection is off")
-                        Spacer()
-                        Button("Allow menu detection") { MenuDetection.request() }
-                            .disabled(granted)
-                            .accessibilityLabel("Allow menu detection: opens the Accessibility request")
-                    }
+                // S-26: the true grant state, re-read when the window becomes active and every second while it shows.
+                // The button is always clickable; a click asks macOS while off, then opens the Accessibility pane.
+                HStack {
+                    Text(verbatim: menuDetection.ui.status)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel(menuDetection.ui.status)
+                    Spacer()
+                    Button(menuDetection.ui.buttonTitle) { menuDetection.click() }
+                        .disabled(!menuDetection.ui.buttonEnabled)
+                        .accessibilityLabel(menuDetection.ui.buttonTitle + ": opens System Settings at Accessibility")
                 }
+                Text(verbatim: MenuDetectionUI.help)
+                    .font(.caption).foregroundStyle(.secondary)
                 Text(verbatim: "Menu detection reads only where the front app's menus sit, never their names. Without it, a long menu can sit under the pill.")
                     .font(.caption).foregroundStyle(.secondary)
             }

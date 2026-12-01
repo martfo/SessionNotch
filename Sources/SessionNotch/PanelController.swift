@@ -322,6 +322,14 @@ enum MenuDetection {
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
 
+    /// S-26: the click in Settings. It asks macOS while off (the prompt shows once per app signature), then opens
+    /// the Accessibility pane, so each click has a visible result. The user grants the permission there.
+    static func userClicked() {
+        let ui = MenuDetectionUI.state(granted: granted)
+        if ui.asksMacOS { request() }
+        if ui.opensPane, let url = URL(string: MenuDetectionUI.paneURL) { NSWorkspace.shared.open(url) }
+    }
+
     static func menuExtent(on screen: NSScreen, menuBarHeight: CGFloat) -> CGRect? {
         guard granted, let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }

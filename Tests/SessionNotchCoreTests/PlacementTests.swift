@@ -234,3 +234,30 @@ import SessionNotchCore
         #expect(place(menuMaxX: 1200).effective == .belowMenuBar)
     }
 }
+
+/// S-26: the menu detection controls in Settings (made-up trust states).
+@Suite struct MenuDetectionUITests {
+    @Test func offIsAlwaysClickableAndAsksThenOpensThePane() {
+        let s = MenuDetectionUI.state(granted: false)
+        #expect(s.buttonEnabled && s.asksMacOS && s.opensPane)
+        #expect(s.status.contains("off") && s.buttonTitle == "Allow menu detection…")
+    }
+
+    @Test func onOpensThePaneWithoutAsking() {
+        let s = MenuDetectionUI.state(granted: true)
+        #expect(s.buttonEnabled && !s.asksMacOS && s.opensPane)
+        #expect(s.status.contains("on (") && s.buttonTitle == "Open Accessibility settings")
+    }
+
+    @Test func aRemovedGrantShowsOffAgain() {
+        // The entry is removed while the app runs: the next read gives false, and the state follows it.
+        let reads = [true, false]
+        let states = reads.map(MenuDetectionUI.state(granted:))
+        #expect(states.last == MenuDetectionUI.state(granted: false) && states.first != states.last)
+    }
+
+    @Test func paneURLAndHelp() {
+        #expect(MenuDetectionUI.paneURL == "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        #expect(MenuDetectionUI.help.contains("build/SessionNotch.app") && MenuDetectionUI.refreshInterval <= 2)
+    }
+}
