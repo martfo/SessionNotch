@@ -1,0 +1,8 @@
+{
+	"hooks": {
+		"Stop": [
+			{"hooks": [{"type": "command", "command": "tabbed"}]}
+		]
+	},
+	"k": "FIXTURE-SECRET-VALUE-5"
+}

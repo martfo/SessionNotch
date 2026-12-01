@@ -1,0 +1,15 @@
+{
+  "env": {
+    "API_TOKEN": "FIXTURE-SECRET-VALUE-1",
+    "DEBUG": "0"
+  },
+  "permissions": {
+    "allow": ["Bash(git status)", "Read"],
+    "deny": []
+  },
+  "model": "opus",
+  "statusLine": {"type": "command", "command": "~/bin/status.sh"},
+  "number": 1.50,
+  "flag": true,
+  "nothing": null
+}

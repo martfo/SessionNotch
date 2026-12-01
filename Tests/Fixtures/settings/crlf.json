@@ -1,0 +1,8 @@
+{
+  "env": {"A": "FIXTURE-SECRET-VALUE-6"},
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "crlf"}]}
+    ]
+  }
+}

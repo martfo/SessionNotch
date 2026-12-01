@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "'/Applications/Old/SessionNotch/bin/sessionnotch-hook' 2>/dev/null || true", "timeout": 2}]}
+    ],
+    "PreToolUse": [
+      {"hooks": [{"type": "command", "command": "/x/SessionNotch/bin/sessionnotch-hook"}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "keep-me"}, {"type": "command", "command": "/y/SessionNotch/bin/sessionnotch-hook"}]}
+    ]
+  }
+}

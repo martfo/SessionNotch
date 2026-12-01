@@ -1,0 +1,25 @@
+{
+  "theme": "dark",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {"type": "command", "command": "/usr/local/bin/audit-bash FIXTURE-SECRET-VALUE-2"},
+          {"type": "command", "command": "echo \"café ✓\" a\/b", "timeout": 5}
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {"type": "command", "command": "say done"}
+        ]
+      }
+    ],
+    "CwdChanged": [
+      {"hooks": [{"type": "command", "command": "true"}]}
+    ]
+  },
+  "after": ["café ✓", 1e3, -0.5]
+}

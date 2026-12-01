@@ -1,0 +1,40 @@
+# SessionNotch handoff (after phase 1)
+
+Notes for a developer who picks up the code. The design decisions (D-numbers) and acceptance criteria (AC-numbers)
+named in comments come from the project's design documents, which are not part of this repository.
+
+## State
+
+- Branch `main`. Build: `./build.sh`. Tests: `./test.sh` (all tests plus 15 UI self-test checks).
+- `swift test` runs zero tests with the Command Line Tools; the tests are the executable target `SessionNotchTests`
+  (see Package.swift). `./test.sh` also builds the debug and release hook clients, because tests run them.
+- `scratch/` (gitignored) holds a local hook test folder for `claude -p` runs; its `.claude/settings.json` is a copy
+  of `tools/phase1/scratch-hook-settings.json` with `/path/to/SessionNotch` replaced by the clone's path.
+- `Tests/Fixtures/desktop-events.jsonl` is synthetic; `tools/make-desktop-fixture.py` writes it. Do not commit
+  events, logs, snapshots or screenshots from real sessions.
+
+## Protocol (v2)
+
+One JSON line per event over `~/Library/Application Support/SessionNotch/events.sock`. Fields: `v` (2), `event`,
+`key` (`local_…` id from env `CLAUDE_CODE_HOST_SESSION_ID`, else the payload session id), `session_id`, `cwd`,
+`permission_mode`, `tool`, `notification_type`, `source`, `reason`, `agent_type`, `title`, `ts`. Fixed sets for
+event, source, reason, notification type and permission mode; limits 200 (tool, agent type), 120 (title), 1024 (cwd).
+The app checks the same on receive. Only a debug build honours `SESSIONNOTCH_SOCKET`.
+
+The hook client waits at most 25 ms for the first byte of stdin and 0.4 s in all, drops input over 1 MiB, sends with
+a 40 ms cap, prints nothing and exits 0.
+
+## Install
+
+`SessionNotch --install-hooks` copies the hook client to `~/Library/Application Support/SessionNotch/bin/` and adds one
+matcher group per event (12 events) to `~/.claude/settings.json` with the command
+`'<path>' 2>/dev/null || true` and timeout 2. It writes a dated backup first. `--uninstall-hooks` removes exactly
+that text again (byte-equal), and keeps the hook client unless `--purge`. A record of what install created is
+`bin/install-record.json`.
+
+## Facts that matter
+
+- In `claude -p` a PermissionRequest with no decision ends by Stop after ~302 s (no PostToolUse).
+- The panel's capture exclusion works for `screencapture` on macOS 26.3. A Teams share is not checked.
+- The pulse is a Core Animation layer; entries within 2 s share one pulse (CPU under load 7.2 % → 3.0 %).
+- `tools/phase1/app-checks.sh` quits one instance by Apple Event; it skips that check when another instance runs.

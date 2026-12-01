@@ -1,0 +1,16 @@
+{
+    "hooks": {
+        "Notification": [
+            {
+                "matcher": "",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "terminal-notifier -message FIXTURE-SECRET-VALUE-3"
+                    }
+                ]
+            }
+        ]
+    },
+    "includeCoAuthoredBy": false
+}

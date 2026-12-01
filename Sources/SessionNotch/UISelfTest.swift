@@ -1,0 +1,67 @@
+import AppKit
+import SessionNotchCore
+
+/// `--ui-self-test`: checks of the app target that the core tests cannot reach (AC1.3-12, -15, AC1.4-2, -6,
+/// AC1.8-10). Prints one line per check and quits with exit code 0 (all pass) or 1. `./test.sh` runs it.
+@MainActor
+enum UISelfTest {
+    static func run(delegate: AppDelegate) {
+        var results: [(String, Bool, String)] = []
+        func check(_ name: String, _ ok: Bool, _ note: String = "") { results.append((name, ok, note)) }
+        let model = delegate.model
+        let panel = delegate.panel!.window
+
+        check("AC1.3-15 panel cannot become key", !panel.canBecomeKey && !panel.canBecomeMain)
+        check("AC1.3-15 panel is non-activating", panel.styleMask.contains(.nonactivatingPanel))
+        check("AC1.3-12 panel excluded from capture (sharingType none)", panel.sharingType == .none)
+        if let screen = NSScreen.screens.first {
+            let f = panel.frame
+            check("AC1.3-15 pill on the menu bar screen, centred", abs(f.midX - screen.frame.midX) <= 1 && screen.frame.contains(f),
+                  "frame \(f) screen \(screen.frame)")
+            check("AC1.3-7 pill top at or below the menu bar", f.maxY <= screen.frame.maxY)
+        }
+        check("AC1.3-15 no age timer while the list is closed", !model.ageTimerRunning)
+        model.expanded = true
+        check("AC1.3-15 age timer runs while the list is open", model.ageTimerRunning)
+        model.expanded = false
+        check("AC1.3-15 age timer stops when the list closes", !model.ageTimerRunning)
+
+        let rows = model.sessions
+        check("sample rows loaded", rows.count == 6, "\(rows.count)")
+        model.hideNames = true
+        check("AC1.3-12 Hide names: no title and no folder in any row",
+              rows.allSatisfy { model.text(for: $0).primary == nil && model.text(for: $0).secondary == nil })
+        model.hideNames = false
+        check("AC1.3-9 names back when Hide names is off", rows.allSatisfy { model.text(for: $0).primary != nil })
+
+        let menu = delegate.statusItem.menu!
+        delegate.menuNeedsUpdate(menu)
+        let titles = menu.items.map(\.title)
+        check("AC1.8-10 menu has counts, Hide names, Clear done rows, Quit",
+              titles.contains { $0.contains("wait ·") && $0.contains("work ·") && $0.contains("done") } &&
+              titles.contains("Hide names") && titles.contains("Clear done rows") && titles.contains("Quit SessionNotch"),
+              titles.joined(separator: " | "))
+        check("AC1.3-14 hook line in the menu", titles.contains { $0.hasPrefix("Hooks") || $0.hasPrefix("No hook") })
+
+        if let first = rows.first {
+            model.markCouldNotOpen(first.id)
+            check("AC1.4-6 row shows 'could not open'", model.text(for: first).state == "could not open")
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.3) {
+            if let first = rows.first {
+                check("AC1.4-6 'could not open' goes after 3 s", model.text(for: first).state != "could not open")
+            }
+            // A real click is not posted: a missed click would land in the user's front app. "App not active after
+            // a click" is a manual check; the two checks above prove the panel cannot activate.
+            var failed = 0
+            for (name, ok, note) in results {
+                print((ok ? "PASS " : "FAIL ") + name + (note.isEmpty || ok ? "" : " (\(note))"))
+                if !ok { failed += 1 }
+            }
+            print("UI self-test: \(results.count - failed) of \(results.count) checks passed")
+            fflush(stdout)
+            exit(failed == 0 ? 0 : 1)
+        }
+    }
+}

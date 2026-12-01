@@ -1,0 +1,9 @@
+{
+  "hooks": {
+    "Stop": [],
+    "SessionEnd": [ ],
+    "PreToolUse": [
+    ]
+  },
+  "x": {}
+}

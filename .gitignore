@@ -1,0 +1,11 @@
+.build/
+build/
+scratch/
+.DS_Store
+.swiftpm/
+# Local evidence and logs from real sessions: never commit them.
+*.log
+*.png
+snapshot.json
+events*.jsonl
+evidence/
