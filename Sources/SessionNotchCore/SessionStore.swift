@@ -387,6 +387,11 @@ public struct SessionStore: Codable, Equatable, Sendable {
         hidden.insert(key)
     }
 
+    /// Removes rows without hiding their keys (U4: made-up test rows in the live list).
+    public mutating func removeRows(where match: (Session) -> Bool) {
+        for s in sessions.values where match(s) { sessions.removeValue(forKey: s.id) }
+    }
+
     /// Hides every row in "done" (menu "Clear done rows").
     public mutating func clearDone() {
         for s in sessions.values where s.state == .done { hide(s.id) }

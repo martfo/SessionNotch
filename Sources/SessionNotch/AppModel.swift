@@ -20,7 +20,9 @@ final class AppModel: ObservableObject {
     @Published var expanded = false {
         didSet { if expanded != oldValue { if expanded { publishRows() }; updateAgeTimer() } }
     }
-    @Published var hideNames: Bool { didSet { UserDefaults.standard.set(hideNames, forKey: "hideNames") } }
+    /// Only the menu item saves this setting (`setHideNamesFromMenu`). `--hide-names` and the UI self-test change it
+    /// for this run only, so a screenshot run never changes the user's setting.
+    @Published var hideNames: Bool
     /// The clock that the row texts use. It moves only while the list is open, and only when an age string
     /// changes (AC1.3-15).
     @Published private(set) var displayNow = Now.system()
@@ -43,6 +45,14 @@ final class AppModel: ObservableObject {
         hideNames = UserDefaults.standard.bool(forKey: "hideNames")
     }
 
+    func setHideNamesFromMenu(_ on: Bool) {
+        hideNames = on
+        UserDefaults.standard.set(on, forKey: "hideNames")
+    }
+
+    /// U4: the live instance (default data folder) drops made-up test ids. Set by main when no `--data-dir` is given.
+    var rejectTestIDs = false
+
     // MARK: Server and events
 
     func startServer(socketPath: String) throws {
@@ -64,6 +74,7 @@ final class AppModel: ObservableObject {
             print("event \(event.event) key=\(event.key) tool=\(event.tool ?? "-") note=\(event.notificationType ?? "-") mode=\(event.permissionMode ?? "-")")
             fflush(stdout)
         }
+        if rejectTestIDs && (HookEvent.isTestID(event.key) || HookEvent.isTestID(event.sessionID)) { return }
         lastHookEventWall = Date()
         let now = Now.system()
         var changed = store.tick(now: now)
@@ -201,6 +212,7 @@ final class AppModel: ObservableObject {
     func loadSnapshot(from url: URL) {
         snapshotURL = url
         store = Snapshot.read(from: url, now: .system())
+        if rejectTestIDs { store.removeRows { HookEvent.isTestID($0.id) || HookEvent.isTestID($0.sessionID) } }
         publish(save: false)
         scheduleDeadline()
     }

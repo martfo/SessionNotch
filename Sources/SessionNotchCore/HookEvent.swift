@@ -113,6 +113,12 @@ public struct HookEvent: Codable, Equatable, Sendable {
         return true
     }
 
+    /// U4: the reserved prefix of made-up ids in tests and tools ("00000000-0000-", with or without `local_`).
+    /// A random (v4) session id starts with it with a chance of 2^-48. The live app drops such ids.
+    public static func isTestID(_ s: String) -> Bool {
+        (s.hasPrefix("local_") ? String(s.dropFirst(6)) : s).hasPrefix("00000000-0000-")
+    }
+
     /// U2: a key is a desktop `local_…` id or a Claude Code session id (a CLI session has no desktop id).
     /// Any other key, for example a test probe such as "s", is not a real session.
     public static func isSessionKey(_ s: String) -> Bool { SessionLink.isDesktopKey(s) || isUUID(s) }

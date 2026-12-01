@@ -28,7 +28,10 @@ enum UISelfTest {
 
         let rows = model.sessions
         check("sample rows loaded", rows.count == 7, "\(rows.count)")
+        let saved = UserDefaults.standard.object(forKey: "hideNames") as? Bool
         model.hideNames = true
+        check("Hide names for this run is not saved to the user's setting",
+              UserDefaults.standard.object(forKey: "hideNames") as? Bool == saved)
         check("AC1.3-12 Hide names: no title and no folder in any row",
               rows.allSatisfy { model.text(for: $0).primary == nil && model.text(for: $0).secondary == nil })
         model.hideNames = false

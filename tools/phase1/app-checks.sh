@@ -14,8 +14,8 @@ send() {  # send <dir> <event> <host id> [extra json]
   print -r -- "{\"hook_event_name\":\"$2\",\"session_id\":\"${3#local_}\",\"cwd\":\"/Users/demo/checks\"${4:-}}" |
     SESSIONNOTCH_SOCKET="$1/events.sock" CLAUDE_CODE_HOST_SESSION_ID="$3" $HOOK
 }
-K1=local_11111111-2222-4333-8444-555555555551
-K2=local_11111111-2222-4333-8444-555555555552
+K1=local_00000000-0000-4333-8444-555555555551   # U4: the reserved test prefix
+K2=local_00000000-0000-4333-8444-555555555552
 
 # AC1.8-6: two starts at the same time, from two build paths, one data folder.
 D=$(mktemp -d -t snchk)

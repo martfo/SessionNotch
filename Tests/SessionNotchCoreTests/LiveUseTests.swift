@@ -102,3 +102,19 @@ import SessionNotchCore
         #expect(h.primary == nil && h.secondary == nil)
     }
 }
+
+/// U4: the made-up test ids that reached the live app.
+@Suite struct LiveUseTestIDs {
+    @Test func u4_reservedTestPrefix() {
+        #expect(HookEvent.isTestID(U("s")))
+        #expect(HookEvent.isTestID("local_00000000-0000-4000-8000-0000000000a1"))
+        #expect(!HookEvent.isTestID("local_3f2a1b0c-7d6e-4f5a-9b8c-1d2e3f4a5b6c"))
+        #expect(!HookEvent.isTestID("9c8b7a6d-0000-4000-8000-000000000000"))
+        var s = SessionStore()
+        s.apply(HookEvent(event: "Stop", key: U("s"), ts: 1), now: at(0))
+        s.apply(HookEvent(event: "Stop", key: "local_3f2a1b0c-7d6e-4f5a-9b8c-1d2e3f4a5b6c",
+                          sessionID: "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", ts: 1), now: at(0))
+        s.removeRows { HookEvent.isTestID($0.id) }
+        #expect(s.count == 1)
+    }
+}

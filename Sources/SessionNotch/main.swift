@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 instanceLock = lock
             } catch { fail("lock file: \(error)") }
             model.logEvents = options.has("--log-events")
+            model.rejectTestIDs = options.values["--data-dir"] == nil
             model.loadSnapshot(from: dataDir.appendingPathComponent(Snapshot.fileName))
             do { try model.startServer(socketPath: socketPath) }
             catch { fail("the socket server did not start: \(error)") }
@@ -156,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hideNamesItem.state = model.hideNames ? .on : .off
     }
 
-    @objc func toggleHideNames() { model.hideNames.toggle() }
+    @objc func toggleHideNames() { model.setHideNamesFromMenu(!model.hideNames) }
     @objc func clearDone() { model.clearDone() }
 }
 

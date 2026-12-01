@@ -31,7 +31,7 @@ cycle = [("UserPromptSubmit", None), ("PreToolUse", "Bash"), ("PostToolUse", "Ba
          ("PreToolUse", "AskUserQuestion"), ("PostToolUse", "AskUserQuestion"), ("Stop", None), ("SubagentStop", None)]
 if len(sys.argv) > 3 and sys.argv[3] == "noask":   # diagnosis only: no "waits" entries, so no pulse
     cycle = [c for c in cycle if c[1] != "AskUserQuestion"]
-keys = ["local_%08x-0000-4000-8000-%012x" % (0xA0000000 + i, i) for i in range(sessions)]
+keys = ["local_00000000-0000-4000-%04x-%012x" % (0x8000 + i, i) for i in range(sessions)]   # U4: test prefix
 step = [0] * sessions
 sent, failed = 0, 0
 out = open(events_file, "w")
