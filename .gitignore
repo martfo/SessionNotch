@@ -9,3 +9,6 @@ scratch/
 snapshot.json
 events*.jsonl
 evidence/
+
+# Local signing identity name (see build.sh): never commit it.
+signing.local

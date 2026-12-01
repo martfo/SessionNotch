@@ -7,6 +7,13 @@ named in comments come from the project's design documents, which are not part o
 
 - Public repository: martfo/SessionNotch; pushes go through the hub.
 - Branch `main`. Build: `./build.sh`. Tests: `./test.sh` (all tests plus 15 UI self-test checks).
+- Signing: `./build.sh` signs with the identity named in `SESSIONNOTCH_SIGN_IDENTITY`, else on the first line of
+  `signing.local` (gitignored; never commit a personal identity name). Without a name, or if `codesign` cannot use it,
+  it signs ad hoc and prints one line. Ad hoc signing makes the designated requirement a code hash, so each rebuild
+  loses the Accessibility grant. A fixed identity (a self-signed "Code Signing" certificate is enough) keeps the
+  requirement `identifier "io.github.martfo.sessionnotch" and certificate root = H"…"` across rebuilds. Keep the
+  bundle id. The first signed build can show a keychain dialog; only the user answers it. Never grant or reset TCC
+  permissions from a script.
 - `swift test` runs zero tests with the Command Line Tools; the tests are the executable target `SessionNotchTests`
   (see Package.swift). `./test.sh` also builds the debug and release hook clients, because tests run them.
 - `scratch/` (gitignored) holds a local hook test folder for `claude -p` runs; its `.claude/settings.json` is a copy
