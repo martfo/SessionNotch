@@ -11,11 +11,11 @@ import SessionNotchCore
 
     func sample() -> SessionStore {
         var s = SessionStore()
-        s.apply(HookEvent(event: "UserPromptSubmit", key: "w", cwd: "/a/works", title: "Working one", ts: 1), now: at(100))
-        s.apply(HookEvent(event: "PreToolUse", key: "q", cwd: "/a/asks", tool: "AskUserQuestion", ts: 1), now: at(110))
-        s.apply(HookEvent(event: "Stop", key: "d", cwd: "/a/done", ts: 1), now: at(120))
-        s.apply(HookEvent(event: "UserPromptSubmit", key: "p", cwd: "/a/pending", ts: 1), now: at(121))
-        s.apply(HookEvent(event: "PermissionRequest", key: "p", cwd: "/a/pending", tool: "Bash", ts: 2), now: at(122))
+        s.apply(HookEvent(event: "UserPromptSubmit", key: U("w"), cwd: "/a/works", title: "Working one", ts: 1), now: at(100))
+        s.apply(HookEvent(event: "PreToolUse", key: U("q"), cwd: "/a/asks", tool: "AskUserQuestion", ts: 1), now: at(110))
+        s.apply(HookEvent(event: "Stop", key: U("d"), cwd: "/a/done", ts: 1), now: at(120))
+        s.apply(HookEvent(event: "UserPromptSubmit", key: U("p"), cwd: "/a/pending", ts: 1), now: at(121))
+        s.apply(HookEvent(event: "PermissionRequest", key: U("p"), cwd: "/a/pending", tool: "Bash", ts: 2), now: at(122))
         return s
     }
 
@@ -27,25 +27,25 @@ import SessionNotchCore
         // Restart after a reboot: the mono clock starts again near 0, 10 minutes of wall time later.
         let later = Now(mono: 5, wall: at(130).wall.addingTimeInterval(600))
         let back = Snapshot.read(from: url, now: later)
-        #expect(Set(back.sessions.keys) == ["w", "q", "d", "p"])
-        #expect(back.sessions["w"]?.state == .unknown)     // DF-1
-        #expect(back.sessions["w"]?.title == "Working one")
-        #expect(back.sessions["q"]?.state == .waits)
-        #expect(back.sessions["d"]?.state == .done)
-        #expect(back.sessions["p"]?.state == .waits)   // the pending request passed the wait limit while away
-        #expect(back.sessions["w"]?.asOf != nil && back.sessions["q"]?.asOf != nil)
-        #expect(back.sessions["d"]?.asOf == nil)
-        let row = RowText.make(back.sessions["w"]!, now: later, timeZone: TimeZone(identifier: "UTC")!)
+        #expect(Set(back.sessions.keys) == [U("w"), U("q"), U("d"), U("p")])
+        #expect(back.sessions[U("w")]?.state == .unknown)     // DF-1
+        #expect(back.sessions[U("w")]?.title == "Working one")
+        #expect(back.sessions[U("q")]?.state == .waits)
+        #expect(back.sessions[U("d")]?.state == .done)
+        #expect(back.sessions[U("p")]?.state == .waits)   // the pending request passed the wait limit while away
+        #expect(back.sessions[U("w")]?.asOf != nil && back.sessions[U("q")]?.asOf != nil)
+        #expect(back.sessions[U("d")]?.asOf == nil)
+        let row = RowText.make(back.sessions[U("w")]!, now: later, timeZone: TimeZone(identifier: "UTC")!)
         #expect(row.state == "state unknown" && row.age.hasPrefix("since "))   // DF-1
-        let q = RowText.make(back.sessions["q"]!, now: later, timeZone: TimeZone(identifier: "UTC")!)
+        let q = RowText.make(back.sessions[U("q")]!, now: later, timeZone: TimeZone(identifier: "UTC")!)
         #expect(q.state == "waits for you" && q.age.hasPrefix("as of "))        // DF-2
         #expect(back.workingCount == 0 && back.waitingCount == 2)
         // Ages continue: the "done" row's last event is 10 min 10 s old.
-        #expect(RowText.ageText(later.mono - back.sessions["d"]!.lastEventMono) == "10 min")
+        #expect(RowText.ageText(later.mono - back.sessions[U("d")]!.lastEventMono) == "10 min")
         // The next event of the key clears "as of".
         var b2 = back
-        b2.apply(HookEvent(event: "PreToolUse", key: "w", tool: "Read", ts: 3), now: Now(mono: 6, wall: later.wall))
-        #expect(b2.sessions["w"]?.asOf == nil)
+        b2.apply(HookEvent(event: "PreToolUse", key: U("w"), tool: "Read", ts: 3), now: Now(mono: 6, wall: later.wall))
+        #expect(b2.sessions[U("w")]?.asOf == nil)
     }
 
     /// AC1.6-4 with D15: a "done" row older than 12 hours is gone after a restart; "waits" stays.
@@ -53,9 +53,9 @@ import SessionNotchCore
         let url = try tempURL(); defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         try Snapshot.write(sample(), to: url, now: at(130))
         let back = Snapshot.read(from: url, now: Now(mono: 1, wall: at(130).wall.addingTimeInterval(13 * 3600)))
-        #expect(back.sessions["d"] == nil)
-        #expect(back.sessions["q"]?.state == .waits)
-        #expect(back.sessions["w"] == nil)   // DF-1, DF-5: restored as "unknown", gone after 12 hours like "done"
+        #expect(back.sessions[U("d")] == nil)
+        #expect(back.sessions[U("q")]?.state == .waits)
+        #expect(back.sessions[U("w")] == nil)   // DF-1, DF-5: restored as "unknown", gone after 12 hours like "done"
     }
 
     /// AC1.6-2 and AC1.6-6: missing, empty, corrupt or unknown version gives an empty list.
@@ -124,20 +124,20 @@ import SessionNotchCore
     @Test func defect_stopLostWhileAppIsOff() throws {
         let url = try tempURL(); defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         var s = SessionStore()
-        s.apply(HookEvent(event: "UserPromptSubmit", key: "w", cwd: "/a/works", ts: 1), now: at(100))
-        s.apply(HookEvent(event: "PreToolUse", key: "w", cwd: "/a/works", tool: "Bash", ts: 2), now: at(104))
+        s.apply(HookEvent(event: "UserPromptSubmit", key: U("w"), cwd: "/a/works", ts: 1), now: at(100))
+        s.apply(HookEvent(event: "PreToolUse", key: U("w"), cwd: "/a/works", tool: "Bash", ts: 2), now: at(104))
         try Snapshot.write(s, to: url, now: at(104))
         // The app is off from 104 to 125. PostToolUse (110) and Stop (121) go nowhere.
         var back = Snapshot.read(from: url, now: at(125))
-        #expect(back.sessions["w"]?.asOf != nil)
-        #expect(back.sessions["w"]?.state == .unknown)        // DF-1: at once, not after 30 min
+        #expect(back.sessions[U("w")]?.asOf != nil)
+        #expect(back.sessions[U("w")]?.state == .unknown)        // DF-1: at once, not after 30 min
         back.tick(now: at(125 + SessionStore.quietAfter + 60))  // no event for more than 30 min
-        #expect(back.sessions["w"]?.state == .unknown)
+        #expect(back.sessions[U("w")]?.state == .unknown)
         #expect(back.workingCount == 0)
         // A later event from the session corrects the row at once.
-        back.apply(HookEvent(event: "Stop", key: "w", cwd: "/a/works", ts: 3), now: at(125 + SessionStore.quietAfter + 61))
-        #expect(back.sessions["w"]?.state == .done)
-        #expect(back.sessions["w"]?.asOf == nil)
+        back.apply(HookEvent(event: "Stop", key: U("w"), cwd: "/a/works", ts: 3), now: at(125 + SessionStore.quietAfter + 61))
+        #expect(back.sessions[U("w")]?.state == .done)
+        #expect(back.sessions[U("w")]?.asOf == nil)
     }
 
 }

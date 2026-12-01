@@ -47,6 +47,8 @@ public struct Session: Codable, Equatable, Sendable, Identifiable {
     public var sessionID: String
     /// The cwd of the first event of this key. It does not change (AC1.2-20).
     public var cwd: String?
+    /// The project folder from the first event that carries one (U3). Once set, it does not change.
+    public var project: String?
     public var title: String?
     public var state: SessionState
     public var permissionMode: String?
@@ -75,11 +77,11 @@ public struct Session: Codable, Equatable, Sendable, Identifiable {
     /// The name of the last event that touched the row (DF-3, DF-4). Nil in a snapshot from an older version.
     public var lastEvent: String?
 
-    /// The last path component of the cwd.
+    /// The last path component of the project folder, else of the first cwd (U3).
     public var folderName: String {
-        guard let cwd, !cwd.isEmpty else { return "?" }
-        let name = (cwd as NSString).lastPathComponent
-        return name.isEmpty ? cwd : name
+        guard let path = project ?? cwd, !path.isEmpty else { return "?" }
+        let name = (path as NSString).lastPathComponent
+        return name.isEmpty ? path : name
     }
 
     /// The title, else the folder name. Used as the "started by" label of child sessions.
@@ -159,7 +161,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
             if e.ts < s.stateClientTs { return false }
         } else {
             guard SessionStore.createsRow(e) else { return false }
-            s = Session(id: key, sessionID: e.sessionID, cwd: e.cwd, title: e.title, state: .done,
+            s = Session(id: key, sessionID: e.sessionID, cwd: e.cwd, project: e.project, title: e.title, state: .done,
                         permissionMode: e.permissionMode, lastTool: nil, startedBy: nil, startedWall: now.wall,
                         lastEventMono: now.mono, lastEventWall: now.wall, stateSinceMono: now.mono,
                         turnStartMono: now.mono, waitSinceMono: nil, stateClientTs: e.ts, requests: [:],
@@ -291,6 +293,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
         s.lastEventWall = now.wall
         s.asOf = nil
         s.lastEvent = e.event
+        if s.project == nil, let p = e.project { s.project = p }   // U3: set once, from the first event with one
         if let t = e.title, t != s.title { s.title = t }
         if let m = e.permissionMode { s.permissionMode = m }
         if let t = e.tool { s.lastTool = t }
@@ -417,6 +420,8 @@ public struct SessionStore: Codable, Equatable, Sendable {
         let away = max(0, now.wall.timeIntervalSince(savedWall))
         let shift = now.mono - savedMono - away
         for (key, var s) in sessions {
+            // U2: a row whose key is not a real session key (a test probe from an older build) goes.
+            guard HookEvent.isSessionKey(key) else { sessions.removeValue(forKey: key); continue }
             s.lastEventMono += shift
             s.stateSinceMono += shift
             s.turnStartMono += shift

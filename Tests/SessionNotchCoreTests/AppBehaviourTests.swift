@@ -27,9 +27,9 @@ import SessionNotchCore
         #expect(waitUntil { server.stats.partialLines == 1 })
         #expect(sink.events.isEmpty)
         // A complete line after it still arrives.
-        #expect(EventClient.send(try HookEvent(event: "Stop", key: "whole", ts: 1).encodedLine(), to: tmp.socket))
+        #expect(EventClient.send(try HookEvent(event: "Stop", key: U("whole"), ts: 1).encodedLine(), to: tmp.socket))
         #expect(waitUntil { sink.events.count == 1 })
-        #expect(sink.events.first?.key == "whole")
+        #expect(sink.events.first?.key == U("whole"))
     }
 
     /// AC1.8-8 (first half): no network API in the sources. The `lsof` half is in phase1-load.txt.

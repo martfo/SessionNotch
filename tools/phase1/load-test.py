@@ -44,7 +44,7 @@ for n in range(total):
     i = n % sessions
     name, tool = cycle[step[i] % len(cycle)]
     step[i] += 1
-    ev = {"v": 2, "event": name, "key": keys[i], "session_id": "load-%d" % i, "cwd": "/Users/demo/load/s%02d" % i,
+    ev = {"v": 2, "event": name, "key": keys[i], "session_id": keys[i][len("local_"):], "cwd": "/Users/demo/load/s%02d" % i,
           "permission_mode": "default", "ts": round(time.time(), 3)}
     if tool: ev["tool"] = tool
     if name == "UserPromptSubmit": ev["title"] = "Load session %d round %d" % (i, step[i] // len(cycle))

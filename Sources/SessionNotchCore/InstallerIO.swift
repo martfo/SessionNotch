@@ -183,9 +183,10 @@ public enum InstallerIO {
         }
     }
 
-    public static func runShell(_ command: String, stdin: Data) -> (Int32, Data) {
+    public static func runShell(_ command: String, stdin: Data, environment: [String: String]? = nil) -> (Int32, Data) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        if let environment { p.environment = environment }
         p.arguments = ["-c", command]
         let i = Pipe(), o = Pipe()
         p.standardInput = i

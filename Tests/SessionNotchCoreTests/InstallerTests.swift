@@ -172,11 +172,14 @@ import SessionNotchCore
         try FileManager.default.copyItem(atPath: try #require(hookBinary()), toPath: hook)
         let c = HookInstaller.command(hookPath: hook)
         #expect(c.hasPrefix("'/") && c.hasSuffix("' 2>/dev/null || true"))
-        let payload = Data(#"{"hook_event_name":"Stop","session_id":"s","cwd":"/tmp"}"#.utf8)
+        let payload = Data(#"{"hook_event_name":"Stop","session_id":"00000000-0000-4000-8000-730000000000","cwd":"/tmp"}"#.utf8)
         for (name, prep) in [("present", { chmod(hook, 0o755) }), ("not executable", { chmod(hook, 0o644) }),
                              ("missing", { unlink(hook) })] as [(String, () -> Void)] {
             prep()
-            let (status, out) = InstallerIO.runShell(c, stdin: payload)
+            // U2: a temp home and socket, so the event never reaches a live app.
+            let (status, out) = InstallerIO.runShell(c, stdin: payload, environment: [
+                "PATH": "/usr/bin:/bin", "HOME": sb.root, "CFFIXED_USER_HOME": sb.root,
+                "SESSIONNOTCH_SOCKET": sb.root + "/e.sock"])
             #expect(status == 0 && out.isEmpty, "\(name): \(status) \(out.count)")
         }
         // The installer's own check passes with a real binary.

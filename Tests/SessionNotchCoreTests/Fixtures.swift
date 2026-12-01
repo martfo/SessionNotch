@@ -74,3 +74,10 @@ func trace(_ events: [(HookEvent, Double)], key: String) -> [(Double, SessionSta
     }
     return out
 }
+
+/// A fixed, made-up UUID for a short test name (up to 6 ASCII characters), so wire tests pass the U2 key check.
+/// U("s") == "00000000-0000-4000-8000-730000000000".
+func U(_ name: String) -> String {
+    let hex = name.utf8.prefix(6).map { String(format: "%02x", $0) }.joined()
+    return "00000000-0000-4000-8000-" + hex + String(repeating: "0", count: 12 - hex.count)
+}

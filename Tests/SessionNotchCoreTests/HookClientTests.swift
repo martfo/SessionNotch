@@ -206,7 +206,7 @@ func percentile(_ xs: [Double], _ p: Double) -> Double {
     /// AC1.1-7: fixed sets, lengths and control characters, on send and on receive.
     @Test func ac1_1_7_fixedSetsAndLimits() throws {
         let raw: [String: Any] = [
-            "hook_event_name": "Notification", "session_id": "s-1", "cwd": "/a/b\u{0007}c",
+            "hook_event_name": "Notification", "session_id": U("s-1"), "cwd": "/a/b\u{0007}c",
             "permission_mode": "superMode", "notification_type": "mystery", "tool_name": String(repeating: "t", count: 500),
             "agent_type": String(repeating: "a", count: 300), "session_title": "Line1\nLine2\u{001B}[31m" + String(repeating: "x", count: 200),
         ]
@@ -218,17 +218,17 @@ func percentile(_ xs: [Double], _ p: Double) -> Double {
         #expect(e.title?.count == 120)
         #expect(e.title?.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } == false)
         #expect(e.cwd == "/a/bc")
-        let src = try JSONSerialization.data(withJSONObject: ["hook_event_name": "SessionStart", "session_id": "s", "source": "weird"])
+        let src = try JSONSerialization.data(withJSONObject: ["hook_event_name": "SessionStart", "session_id": U("s"), "source": "weird"])
         #expect(HookEvent.fromHookPayload(src, environment: [:])?.source == nil)
-        #expect(HookEvent.fromHookPayload(try JSONSerialization.data(withJSONObject: ["hook_event_name": "Unknown", "session_id": "s"]), environment: [:]) == nil)
+        #expect(HookEvent.fromHookPayload(try JSONSerialization.data(withJSONObject: ["hook_event_name": "Unknown", "session_id": U("s")]), environment: [:]) == nil)
         // Receive side: the app applies the same checks and drops unknown keys.
-        let line = #"{"v":2,"event":"PreToolUse","key":"k","session_id":"k","ts":5,"permission_mode":"bad","tool":"Bash","prompt":"SECRET","extra":{"a":"SECRET"},"title":"a\u0000b"}"#
+        let line = #"{"v":2,"event":"PreToolUse","key":"00000000-0000-4000-8000-6b0000000000","session_id":"00000000-0000-4000-8000-6b0000000000","ts":5,"permission_mode":"bad","tool":"Bash","prompt":"SECRET","extra":{"a":"SECRET"},"title":"a\u0000b"}"#
         let d = try #require(HookEvent.decodeLine(Data(line.utf8)))
         #expect(d.permissionMode == nil)
         #expect(d.title == "ab")
         #expect(!String(decoding: try d.encodedLine(), as: UTF8.self).contains("SECRET"))
-        #expect(HookEvent.decodeLine(Data(#"{"v":2,"event":"Bogus","key":"k","session_id":"k","ts":5}"#.utf8)) == nil)
-        #expect(HookEvent.decodeLine(Data(#"{"v":2,"event":"Stop","key":"k/../x","session_id":"k","ts":5}"#.utf8)) == nil)
+        #expect(HookEvent.decodeLine(Data(#"{"v":2,"event":"Bogus","key":"00000000-0000-4000-8000-6b0000000000","session_id":"00000000-0000-4000-8000-6b0000000000","ts":5}"#.utf8)) == nil)
+        #expect(HookEvent.decodeLine(Data(#"{"v":2,"event":"Stop","key":"k/../x","session_id":"00000000-0000-4000-8000-6b0000000000","ts":5}"#.utf8)) == nil)
     }
 
     /// AC1.1-4: not JSON, or more than 1 MB: exit 0, no output, nothing sent.
@@ -237,7 +237,7 @@ func percentile(_ xs: [Double], _ p: Double) -> Double {
         let tmp = TempDir(); defer { tmp.remove() }
         try FileManager.default.createDirectory(atPath: tmp.path, withIntermediateDirectories: true)
         let server = try RawServer(path: tmp.socket, mode: .capture); defer { server.stop() }
-        let huge = try JSONSerialization.data(withJSONObject: ["hook_event_name": "PostToolUse", "session_id": "s",
+        let huge = try JSONSerialization.data(withJSONObject: ["hook_event_name": "PostToolUse", "session_id": U("s"),
                                                                "tool_response": String(repeating: "z", count: 1_100_000)])
         for input in [Data("not json".utf8), Data([0xFF, 0xFE]), Data("[1,2]".utf8), huge, Data()] {
             let r = try runHook(bin, stdin: .data(input), env: ["SESSIONNOTCH_SOCKET": tmp.socket])
@@ -250,7 +250,7 @@ func percentile(_ xs: [Double], _ p: Double) -> Double {
     /// AC1.1-9: a socket path longer than 103 bytes: exit 0, nothing sent. Release build ignores the override.
     @Test func ac1_1_9_longPathAndReleaseIgnoresOverride() throws {
         let bin = try #require(hookBinary())
-        let payload = Data(#"{"hook_event_name":"Stop","session_id":"s"}"#.utf8)
+        let payload = Data(#"{"hook_event_name":"Stop","session_id":"00000000-0000-4000-8000-730000000000"}"#.utf8)
         let long = "/tmp/" + String(repeating: "p", count: 120) + "/e.sock"
         let r = try runHook(bin, stdin: .data(payload), env: ["SESSIONNOTCH_SOCKET": long])
         #expect(r.status == 0 && r.out.isEmpty && r.err.isEmpty)
@@ -260,7 +260,9 @@ func percentile(_ xs: [Double], _ p: Double) -> Double {
         let tmp = TempDir(); defer { tmp.remove() }
         try FileManager.default.createDirectory(atPath: tmp.path, withIntermediateDirectories: true)
         let server = try RawServer(path: tmp.socket, mode: .capture); defer { server.stop() }
-        let r2 = try runHook(rel, stdin: .data(payload), env: ["SESSIONNOTCH_SOCKET": tmp.socket])
+        // U2: the release hook resolves the default socket from the home folder, so give it a temp home.
+        let r2 = try runHook(rel, stdin: .data(payload), env: ["SESSIONNOTCH_SOCKET": tmp.socket,
+                                                               "HOME": tmp.path, "CFFIXED_USER_HOME": tmp.path])
         #expect(r2.status == 0 && r2.out.isEmpty && r2.err.isEmpty)
         usleep(200_000)
         #expect(server.bytes.isEmpty, "the release hook used SESSIONNOTCH_SOCKET")

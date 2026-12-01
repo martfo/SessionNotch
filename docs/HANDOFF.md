@@ -5,6 +5,7 @@ named in comments come from the project's design documents, which are not part o
 
 ## State
 
+- Public repository: martfo/SessionNotch; pushes go through the hub.
 - Branch `main`. Build: `./build.sh`. Tests: `./test.sh` (all tests plus 15 UI self-test checks).
 - `swift test` runs zero tests with the Command Line Tools; the tests are the executable target `SessionNotchTests`
   (see Package.swift). `./test.sh` also builds the debug and release hook clients, because tests run them.
@@ -38,3 +39,5 @@ that text again (byte-equal), and keeps the hook client unless `--purge`. A reco
 - The panel's capture exclusion works for `screencapture` on macOS 26.3. A Teams share is not checked.
 - The pulse is a Core Animation layer; entries within 2 s share one pulse (CPU under load 7.2 % → 3.0 %).
 - `tools/phase1/app-checks.sh` quits one instance by Apple Event; it skips that check when another instance runs.
+- `./test.sh` gives every test process a temp home folder and socket, so no test reaches a running app. Event keys must be
+  `local_<uuid>` or a UUID, and session ids a UUID; use `U("name")` in tests for a fixed made-up UUID.

@@ -11,8 +11,15 @@ swift build --product sessionnotch-hook >/dev/null
 swift build -c release --product sessionnotch-hook >/dev/null
 export SESSIONNOTCH_TEST_HOOK="$PWD/.build/debug/sessionnotch-hook"
 export SESSIONNOTCH_TEST_RELEASE_HOOK="$PWD/.build/release/sessionnotch-hook"
-swift run SessionNotchTests "${ARGS[@]}"
+# U2: tests and checks must never reach the live app. Every process below gets a temp home folder (the release
+# hook resolves its socket from it) and a temp socket path (the debug hook honours SESSIONNOTCH_SOCKET).
+SANDBOX=$(mktemp -d /tmp/sntest.XXXXXX)
+trap 'rm -rf "$SANDBOX"' EXIT
+export SESSIONNOTCH_TEST_LIVE_DIR="$HOME/Library/Application Support/SessionNotch"
+swift build --product SessionNotchTests >/dev/null
+CFFIXED_USER_HOME="$SANDBOX" SESSIONNOTCH_SOCKET="$SANDBOX/e.sock" .build/debug/SessionNotchTests "${ARGS[@]}"
 if [[ $UI == 1 && ${#ARGS[@]} == 0 ]]; then
   swift build --product SessionNotch >/dev/null
-  .build/debug/SessionNotch --sample --ui-self-test
+  CFFIXED_USER_HOME="$SANDBOX" SESSIONNOTCH_SOCKET="$SANDBOX/e.sock" .build/debug/SessionNotch --sample --ui-self-test \
+    --data-dir "$SANDBOX/ui"
 fi

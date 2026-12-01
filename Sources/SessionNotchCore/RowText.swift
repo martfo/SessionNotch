@@ -29,12 +29,17 @@ public struct RowText: Equatable, Sendable {
         }
         if hideNames { return RowText(primary: nil, secondary: nil, state: state, age: age) }
         var secondary: String
+        if let by = s.startedBy {
+            // U1: a child row never looks like its parent. Its name is its own title, else "New session"; the
+            // parent label shows only after "started by", and the folder only in the second line.
+            secondary = s.folderName + (s.title == nil ? " · …" + String(s.id.suffix(4)) : "") + " · started by " + by
+            return RowText(primary: "↳ " + (s.title ?? "New session"), secondary: secondary, state: state, age: age)
+        }
         if s.title != nil {
             secondary = s.folderName
         } else {
             secondary = hhmm(s.startedWall, timeZone) + " · …" + String(s.id.suffix(4))
         }
-        if let by = s.startedBy { secondary += " · started by " + by }
         return RowText(primary: s.title ?? s.folderName, secondary: secondary, state: state, age: age)
     }
 

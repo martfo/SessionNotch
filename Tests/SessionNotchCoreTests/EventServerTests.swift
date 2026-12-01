@@ -53,7 +53,7 @@ func rawSend(_ bytes: Data, to path: String) {
         try server.start(); defer { server.stop() }
         #expect(mode(tmp.path) == 0o700)
         #expect(mode(tmp.socket) == 0o600)
-        let e = HookEvent(event: "Stop", key: "s1", cwd: "/x", ts: 1)
+        let e = HookEvent(event: "Stop", key: U("s1"), cwd: "/x", ts: 1)
         #expect(EventClient.send(try e.encodedLine(), to: tmp.socket))
         #expect(waitUntil { sink.events.count == 1 })
         #expect(sink.events.first == e)
@@ -114,7 +114,7 @@ func rawSend(_ bytes: Data, to path: String) {
         rawSend(Data(big.utf8), to: tmp.socket)
         #expect(waitUntil { server.stats.oversized == 1 })
         #expect(sink.events.isEmpty)
-        let ok = HookEvent(event: "Stop", key: "after", ts: 1)
+        let ok = HookEvent(event: "Stop", key: U("after"), ts: 1)
         #expect(EventClient.send(try ok.encodedLine(), to: tmp.socket))
         #expect(waitUntil { sink.events.count == 1 })
     }
@@ -126,10 +126,10 @@ func rawSend(_ bytes: Data, to path: String) {
         try server.start(); defer { server.stop() }
         var payload = Data("not json\n{\"v\":1}\n".utf8)
         payload.append(Data([0xFF, 0x00, 0xFE, 0x0A]))
-        payload.append(try HookEvent(event: "Stop", key: "good", ts: 1).encodedLine())
+        payload.append(try HookEvent(event: "Stop", key: U("good"), ts: 1).encodedLine())
         rawSend(payload, to: tmp.socket)
         #expect(waitUntil { sink.events.count == 1 })
-        #expect(sink.events.first?.key == "good")
+        #expect(sink.events.first?.key == U("good"))
         #expect(server.stats.badLines == 3)
     }
 
@@ -138,7 +138,7 @@ func rawSend(_ bytes: Data, to path: String) {
         let sink = Sink()
         let server = EventServer(socketPath: tmp.socket, allowedUID: getuid() &+ 1) { sink.add($0) }
         try server.start(); defer { server.stop() }
-        _ = EventClient.send(try HookEvent(event: "Stop", key: "x", ts: 1).encodedLine(), to: tmp.socket)
+        _ = EventClient.send(try HookEvent(event: "Stop", key: U("x"), ts: 1).encodedLine(), to: tmp.socket)
         #expect(waitUntil { server.stats.rejectedPeer == 1 })
         usleep(100_000)
         #expect(sink.events.isEmpty)
@@ -157,13 +157,13 @@ func rawSend(_ bytes: Data, to path: String) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         usleep(400_000)
-        #expect(EventClient.send(try HookEvent(event: "Stop", key: "y", ts: 1).encodedLine(), to: tmp.socket))
+        #expect(EventClient.send(try HookEvent(event: "Stop", key: U("y"), ts: 1).encodedLine(), to: tmp.socket))
         #expect(waitUntil { sink.events.count == 1 })
     }
 
     @Test func clientFailsOpenFastWithNoServer() throws {
         let tmp = TempDir(); defer { tmp.remove() }
-        let line = try HookEvent(event: "Stop", key: "s", ts: 1).encodedLine()
+        let line = try HookEvent(event: "Stop", key: U("s"), ts: 1).encodedLine()
         let start = Date()
         #expect(!EventClient.send(line, to: tmp.socket))                  // folder missing
         try EventServer.prepareDirectory(tmp.path)

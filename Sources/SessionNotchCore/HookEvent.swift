@@ -15,6 +15,9 @@ public struct HookEvent: Codable, Equatable, Sendable {
     /// The payload `session_id` (the Claude Code process session).
     public var sessionID: String
     public var cwd: String?
+    /// The project folder of the session (env `CLAUDE_PROJECT_DIR` of the hook). It does not move when the session
+    /// changes its current folder, so the row label uses it first (U3). Nil from an older hook client.
+    public var project: String?
     public var permissionMode: String?
     /// Tool name only (never the tool input).
     public var tool: String?
@@ -31,14 +34,14 @@ public struct HookEvent: Codable, Equatable, Sendable {
     public var ts: Double
 
     enum CodingKeys: String, CodingKey {
-        case v, event, key, cwd, tool, source, reason, title, ts
+        case v, event, key, cwd, project, tool, source, reason, title, ts
         case sessionID = "session_id"
         case permissionMode = "permission_mode"
         case notificationType = "notification_type"
         case agentType = "agent_type"
     }
 
-    public init(event: String, key: String, sessionID: String? = nil, cwd: String? = nil,
+    public init(event: String, key: String, sessionID: String? = nil, cwd: String? = nil, project: String? = nil,
                 permissionMode: String? = nil, tool: String? = nil, notificationType: String? = nil,
                 source: String? = nil, reason: String? = nil, agentType: String? = nil, title: String? = nil,
                 ts: Double = Date().timeIntervalSince1970) {
@@ -47,6 +50,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
         self.key = key
         self.sessionID = sessionID ?? key
         self.cwd = cwd
+        self.project = project
         self.permissionMode = permissionMode
         self.tool = tool
         self.notificationType = notificationType
@@ -97,13 +101,30 @@ public struct HookEvent: Codable, Equatable, Sendable {
             s.unicodeScalars.allSatisfy { ($0.isASCII && (CharacterSet.alphanumerics.contains($0))) || $0 == "_" || $0 == "-" }
     }
 
-    /// Applies the AC1.1-7 checks. Returns nil when the event must be dropped as a whole
+    /// A UUID in the 8-4-4-4-12 hex form. Claude Code session ids have this form.
+    public static func isUUID(_ s: String) -> Bool {
+        let b = Array(s.utf8)
+        guard b.count == 36 else { return false }
+        for (i, c) in b.enumerated() {
+            if [8, 13, 18, 23].contains(i) { if c != UInt8(ascii: "-") { return false }; continue }
+            let hex = (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)
+            if !hex { return false }
+        }
+        return true
+    }
+
+    /// U2: a key is a desktop `local_…` id or a Claude Code session id (a CLI session has no desktop id).
+    /// Any other key, for example a test probe such as "s", is not a real session.
+    public static func isSessionKey(_ s: String) -> Bool { SessionLink.isDesktopKey(s) || isUUID(s) }
+
+    /// Applies the AC1.1-7 and U2 checks. Returns nil when the event must be dropped as a whole
     /// (unknown event name, bad key or session id, bad timestamp). Fields outside a fixed set are dropped.
     public func sanitized() -> HookEvent? {
         guard v == HookEvent.protocolVersion, HookEvent.knownEvents.contains(event),
-              HookEvent.isID(key), HookEvent.isID(sessionID), ts.isFinite, ts > 0 else { return nil }
+              HookEvent.isSessionKey(key), HookEvent.isUUID(sessionID), ts.isFinite, ts > 0 else { return nil }
         var e = self
         e.cwd = HookEvent.clean(cwd, max: HookEvent.maxCwdLength)
+        e.project = HookEvent.clean(project, max: HookEvent.maxCwdLength)
         e.permissionMode = permissionMode.flatMap { HookEvent.knownPermissionModes.contains($0) ? $0 : nil }
         e.tool = HookEvent.clean(tool, max: HookEvent.maxToolLength)
         e.notificationType = notificationType.flatMap { HookEvent.knownNotificationTypes.contains($0) ? $0 : nil }
@@ -130,7 +151,9 @@ public struct HookEvent: Codable, Equatable, Sendable {
         var host = environment["CLAUDE_CODE_HOST_SESSION_ID"]
         if host?.isEmpty == true { host = nil }
         if let h = host, !isID(h) { host = nil }
-        let e = HookEvent(event: event, key: host ?? sid, sessionID: sid, cwd: str("cwd"),
+        var project = environment["CLAUDE_PROJECT_DIR"]
+        if project?.isEmpty == true { project = nil }
+        let e = HookEvent(event: event, key: host ?? sid, sessionID: sid, cwd: str("cwd"), project: project,
                           permissionMode: str("permission_mode"), tool: str("tool_name"),
                           notificationType: str("notification_type"),
                           source: event == "SessionStart" ? str("source") : nil,

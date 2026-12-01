@@ -11,7 +11,7 @@ PASS=0; FAIL=0
 ok()  { print "PASS $1"; PASS=$((PASS+1)) }
 bad() { print "FAIL $1"; FAIL=$((FAIL+1)) }
 send() {  # send <dir> <event> <host id> [extra json]
-  print -r -- "{\"hook_event_name\":\"$2\",\"session_id\":\"cli-$3\",\"cwd\":\"/Users/demo/checks\"${4:-}}" |
+  print -r -- "{\"hook_event_name\":\"$2\",\"session_id\":\"${3#local_}\",\"cwd\":\"/Users/demo/checks\"${4:-}}" |
     SESSIONNOTCH_SOCKET="$1/events.sock" CLAUDE_CODE_HOST_SESSION_ID="$3" $HOOK
 }
 K1=local_11111111-2222-4333-8444-555555555551
