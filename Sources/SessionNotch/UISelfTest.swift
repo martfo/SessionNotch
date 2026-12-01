@@ -27,7 +27,15 @@ enum UISelfTest {
         check("AC1.3-15 age timer stops when the list closes", !model.ageTimerRunning)
 
         let rows = model.sessions
-        check("sample rows loaded", rows.count == 7, "\(rows.count)")
+        // U5: the 7 sample rows include 2 old "done" rows, which the default list does not show.
+        check("U5 sample list shows 5 rows, no done row", rows.count == 5 && !rows.contains { $0.state == .done },
+              "\(rows.count)")
+        let defaultFilter = model.filter
+        model.expanded = true
+        model.setFilterForRun(ListFilter(showDone: true))
+        check("U5 Show done sessions shows all 7 rows", model.sessions.count == 7, "\(model.sessions.count)")
+        model.setFilterForRun(defaultFilter)
+        model.expanded = false
         let saved = UserDefaults.standard.object(forKey: "hideNames") as? Bool
         model.hideNames = true
         check("Hide names for this run is not saved to the user's setting",
@@ -40,15 +48,27 @@ enum UISelfTest {
         let menu = delegate.statusItem.menu!
         delegate.menuNeedsUpdate(menu)
         let titles = menu.items.map(\.title)
-        check("AC1.8-10 menu has counts, Hide names, Clear done rows, Quit",
-              titles.contains { $0.contains("wait ·") && $0.contains("work ·") && $0.contains("done") } &&
-              titles.contains("Hide names") && titles.contains("Clear done rows") && titles.contains("Quit SessionNotch"),
+        check("AC1.8-10, U5, U6, U8 menu items",
+              titles.contains { $0.contains("wait ·") && $0.contains("work ·") && !$0.contains("done") } &&
+              titles.contains("Hide names") && titles.contains("Clear done rows") && titles.contains("Quit SessionNotch") &&
+              titles.contains("Show done sessions") && titles.contains("Show sessions outside the desktop app") &&
+              titles.contains("Allow screenshots for 60 seconds"),
               titles.joined(separator: " | "))
         check("AC1.3-14 hook line in the menu", titles.contains { $0.hasPrefix("Hooks") || $0.hasPrefix("No hook") })
 
         if let first = rows.first {
             model.markCouldNotOpen(first.id)
             check("AC1.4-6 row shows 'could not open'", model.text(for: first).state == "could not open")
+        }
+
+        // U8: the menu action lifts the capture exclusion, and it returns by itself (0.5 s here, 60 s in use).
+        model.allowCapture(for: 0.5)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            check("U8 screenshots allowed: sharingType readOnly, mark shown",
+                  panel.sharingType == .readOnly && model.captureAllowedUntil != nil)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            check("U8 the exclusion returns by itself", panel.sharingType == .none && model.captureAllowedUntil == nil)
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.3) {

@@ -118,3 +118,57 @@ import SessionNotchCore
         #expect(s.count == 1)
     }
 }
+
+/// U5 (done rows leave the list) and U6 (sessions outside the desktop app).
+@Suite struct ListFilterTests {
+    let desk = "local_00000000-0000-4000-8000-0000000000c1"
+    let desk2 = "local_00000000-0000-4000-8000-0000000000c2"
+    let cli = "00000000-0000-4000-8000-0000000000c3"
+
+    func store() -> SessionStore {
+        var s = SessionStore()
+        s.apply(HookEvent(event: "UserPromptSubmit", key: desk, sessionID: U("d1"), ts: 1), now: at(0))
+        s.apply(HookEvent(event: "UserPromptSubmit", key: desk2, sessionID: U("d2"), ts: 1), now: at(0))
+        s.apply(HookEvent(event: "UserPromptSubmit", key: cli, ts: 1), now: at(0))
+        s.apply(HookEvent(event: "Stop", key: desk2, sessionID: U("d2"), ts: 2), now: at(10))
+        return s
+    }
+
+    @Test func u5_doneRowShowsForSixtySecondsThenLeaves() {
+        let s = store()
+        let f = ListFilter()
+        #expect(s.visible(now: at(10), filter: f).map(\.id) == [desk, desk2])
+        #expect(s.visible(now: at(69.9), filter: f).map(\.id) == [desk, desk2])
+        #expect(s.visible(now: at(70), filter: f).map(\.id) == [desk])
+        #expect(s.nextVisibilityChange(now: at(10), filter: f) == 70)
+        #expect(s.nextVisibilityChange(now: at(70), filter: f) == nil)
+        let c = s.counts(now: at(70), filter: f)
+        #expect(c.works == 1 && c.done == 0 && c.waits == 0)
+        // The row is still in the store: a later event brings it back at once.
+        #expect(s.sessions[desk2]?.state == .done)
+    }
+
+    @Test func u5_showDoneBringsTheOldViewBack() {
+        let s = store()
+        let f = ListFilter(showDone: true)
+        #expect(s.visible(now: at(1000), filter: f).map(\.id) == [desk, desk2])
+        #expect(s.counts(now: at(1000), filter: f).done == 1)
+        #expect(s.nextVisibilityChange(now: at(10), filter: f) == nil)
+    }
+
+    @Test func u5_unknownStaysVisible() {
+        var s = store()
+        s.tick(now: at(700))
+        #expect(s.sessions[desk]?.state == .unknown)
+        #expect(s.visible(now: at(700), filter: ListFilter()).map(\.id) == [desk])
+    }
+
+    @Test func u6_sessionsOutsideTheDesktopAppAreHiddenByDefault() {
+        let s = store()
+        #expect(!s.visible(now: at(10), filter: ListFilter()).contains { $0.id == cli })
+        #expect(s.counts(now: at(10), filter: ListFilter()).works == 1)
+        let f = ListFilter(showOutsideDesktop: true)
+        #expect(s.visible(now: at(10), filter: f).contains { $0.id == cli })
+        #expect(s.counts(now: at(10), filter: f).works == 2)
+    }
+}

@@ -84,7 +84,13 @@ struct PanelView: View {
             if model.waitsCount > 0 {
                 Text(verbatim: "\(model.waitsCount) wait").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.alert)
             }
-            Text(verbatim: "\(model.worksCount) work · " + (model.unknownCount > 0 ? "\(model.unknownCount) unknown · " : "") + "\(model.doneCount) done").font(.system(size: 11)).foregroundStyle(.secondary)
+            // U5: "done" is counted only while done rows are shown.
+            Text(verbatim: "\(model.worksCount) work" + (model.unknownCount > 0 ? " · \(model.unknownCount) unknown" : "")
+                 + (model.filter.showDone ? " · \(model.doneCount) done" : "")).font(.system(size: 11)).foregroundStyle(.secondary)
+            if model.captureAllowedUntil != nil {
+                // U8: a clear mark while the panel can be captured.
+                Text(verbatim: "● screenshots on").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.red)
+            }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
@@ -95,7 +101,9 @@ struct PanelView: View {
 
     private var empty: some View {
         VStack(spacing: 3) {
-            Text(verbatim: "No event since \(RowText.hhmm(model.startWall))").font(.system(size: 12))
+            // U5: with no visible row, say so plainly.
+            Text(verbatim: model.lastHookEventWall == nil && model.rowCountAll == 0
+                 ? "No event since \(RowText.hhmm(model.startWall))" : "No session works or waits").font(.system(size: 12))
             if model.hooksInstalled == false {
                 Text(verbatim: "Hooks not installed").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.alert)
             }

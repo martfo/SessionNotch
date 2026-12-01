@@ -23,6 +23,13 @@ final class AppModel: ObservableObject {
     /// Only the menu item saves this setting (`setHideNamesFromMenu`). `--hide-names` and the UI self-test change it
     /// for this run only, so a screenshot run never changes the user's setting.
     @Published var hideNames: Bool
+    /// U5, U6: what the list shows. Only the menu items save it.
+    @Published private(set) var filter = ListFilter(
+        showDone: UserDefaults.standard.bool(forKey: "showDone"),
+        showOutsideDesktop: UserDefaults.standard.bool(forKey: "showOutsideDesktop"))
+    /// U8: the capture exclusion is lifted until this time (mono). Never saved: every start is excluded.
+    @Published private(set) var captureAllowedUntil: TimeInterval?
+    static let captureAllowFor: TimeInterval = 60
     /// The clock that the row texts use. It moves only while the list is open, and only when an age string
     /// changes (AC1.3-15).
     @Published private(set) var displayNow = Now.system()
@@ -34,6 +41,8 @@ final class AppModel: ObservableObject {
     let startWall = Date()
     private let startMono = ProcessInfo.processInfo.systemUptime
     private(set) var lastHookEventWall: Date?
+    /// All rows in the store, hidden ones included (for the empty-list text).
+    var rowCountAll: Int { store.count }
     var settingsPath: String = (NSHomeDirectory() as NSString).appendingPathComponent(".claude/settings.json")
 
     private(set) var store = SessionStore()
@@ -43,6 +52,31 @@ final class AppModel: ObservableObject {
 
     init() {
         hideNames = UserDefaults.standard.bool(forKey: "hideNames")
+    }
+
+    /// For the UI self-test: changes the filter for this run only (never saved).
+    func setFilterForRun(_ f: ListFilter) { filter = f; publish(save: false) }
+
+    func setShowDoneFromMenu(_ on: Bool) {
+        filter.showDone = on
+        UserDefaults.standard.set(on, forKey: "showDone")
+        publish(save: false); scheduleDeadline()
+    }
+
+    func setShowOutsideDesktopFromMenu(_ on: Bool) {
+        filter.showOutsideDesktop = on
+        UserDefaults.standard.set(on, forKey: "showOutsideDesktop")
+        publish(save: false); scheduleDeadline()
+    }
+
+    /// U8: lifts the capture exclusion for `seconds` (60 from the menu). The panel controller follows the value.
+    private var captureTimer: Timer?
+    func allowCapture(for seconds: TimeInterval = AppModel.captureAllowFor) {
+        captureAllowedUntil = ProcessInfo.processInfo.systemUptime + seconds
+        captureTimer?.invalidate()
+        captureTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.captureAllowedUntil = nil }
+        }
     }
 
     func setHideNamesFromMenu(_ on: Bool) {
@@ -87,12 +121,15 @@ final class AppModel: ObservableObject {
     private func scheduleDeadline() {
         deadlineTimer?.invalidate()
         deadlineTimer = nil
-        guard let d = store.nextDeadline() else { return }
+        let now = Now.system()
+        let ds = [store.nextDeadline(), store.nextVisibilityChange(now: now, filter: filter)].compactMap { $0 }
+        guard let d = ds.min() else { return }
         let delay = max(0.05, d - ProcessInfo.processInfo.systemUptime)
         deadlineTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.store.tick(now: .system()) { self.publish() }
+                let changed = self.store.tick(now: .system())
+                self.publish(save: changed)
                 self.scheduleDeadline()
             }
         }
@@ -102,13 +139,18 @@ final class AppModel: ObservableObject {
     /// only the counts), and each value only when it changed, so a closed panel costs little per event (AC1.8-9).
     func publish(save: Bool = true) {
         if save { snapshotChanged() }
-        rowCount = store.count
-        if expanded || sessions.isEmpty != (store.count == 0) { publishRows() }
-        set(\.waitsCount, store.waitingCount)
-        set(\.worksCount, store.workingCount)
-        set(\.doneCount, store.doneCount)
-        set(\.unknownCount, store.unknownCount)
-        let total = store.waitEntriesTotal
+        let now = Now.system()
+        let c = store.counts(now: now, filter: filter)
+        let visibleCount = c.waits + c.works + c.unknown + c.done
+        rowCount = visibleCount
+        if expanded || sessions.isEmpty != (visibleCount == 0) { publishRows() }
+        set(\.waitsCount, c.waits)
+        set(\.worksCount, c.works)
+        set(\.doneCount, c.done)
+        set(\.unknownCount, c.unknown)
+        // U6: a hidden session outside the desktop app does not pulse.
+        let total = store.sessions.values.filter { filter.showOutsideDesktop || $0.hasDesktopID }
+            .reduce(0) { $0 + $1.waitEntries }
         if total > waitEntriesTotal && pulseBaselineSet {
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastPulseMono >= AppModel.pulseGap { lastPulseMono = now; pulseToken += 1 }
@@ -122,7 +164,7 @@ final class AppModel: ObservableObject {
     let rowCountChanged = PassthroughSubject<Int, Never>()
 
     private func publishRows() {
-        let sorted = store.sorted
+        let sorted = store.visible(now: .system(), filter: filter)
         if sorted != sessions {
             if expanded && sorted.map(\.id) != sessions.map(\.id) { displayNow = .system() }
             sessions = sorted

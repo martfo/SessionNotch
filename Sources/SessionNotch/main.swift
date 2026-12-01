@@ -126,6 +126,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let countsItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let hooksItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let hideNamesItem = NSMenuItem(title: "Hide names", action: #selector(toggleHideNames), keyEquivalent: "")
+    private let showDoneItem = NSMenuItem(title: "Show done sessions", action: #selector(toggleShowDone), keyEquivalent: "")
+    private let showOutsideItem = NSMenuItem(title: "Show sessions outside the desktop app",
+                                             action: #selector(toggleShowOutside), keyEquivalent: "")
+    private let captureItem = NSMenuItem(title: "Allow screenshots for 60 seconds", action: #selector(allowCapture),
+                                         keyEquivalent: "")
 
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -141,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         hideNamesItem.target = self
         menu.addItem(hideNamesItem)
+        for item in [showDoneItem, showOutsideItem, captureItem] { item.target = self; menu.addItem(item) }
         let clear = NSMenuItem(title: "Clear done rows", action: #selector(clearDone), keyEquivalent: "")
         clear.target = self
         menu.addItem(clear)
@@ -152,13 +158,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         model.refreshHooksStatus()
-        countsItem.title = "\(model.waitsCount) wait · \(model.worksCount) work · \(model.unknownCount) unknown · \(model.doneCount) done"
+        countsItem.title = "\(model.waitsCount) wait · \(model.worksCount) work · \(model.unknownCount) unknown"
+            + (model.filter.showDone ? " · \(model.doneCount) done" : "")
         hooksItem.title = model.hookStatusText
         hideNamesItem.state = model.hideNames ? .on : .off
+        showDoneItem.state = model.filter.showDone ? .on : .off
+        showOutsideItem.state = model.filter.showOutsideDesktop ? .on : .off
+        captureItem.state = model.captureAllowedUntil != nil ? .on : .off
     }
 
     @objc func toggleHideNames() { model.setHideNamesFromMenu(!model.hideNames) }
     @objc func clearDone() { model.clearDone() }
+    @objc func toggleShowDone() { model.setShowDoneFromMenu(!model.filter.showDone) }
+    @objc func toggleShowOutside() { model.setShowOutsideDesktopFromMenu(!model.filter.showOutsideDesktop) }
+    @objc func allowCapture() { model.allowCapture() }
 }
 
 /// `--replay <wire.jsonl>`: applies wire lines through the pure reducer (client ts as the clock) and prints

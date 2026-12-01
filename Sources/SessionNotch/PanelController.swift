@@ -119,6 +119,13 @@ final class PanelController {
         model.$pulseToken.removeDuplicates().dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.pulseView?.pulse() }
         }.store(in: &bag)
+        // U8: the menu lifts the exclusion for 60 s; then it returns by itself. `--allow-capture` keeps it lifted.
+        model.$captureAllowedUntil.removeDuplicates().sink { [weak self] until in
+            DispatchQueue.main.async {
+                guard let self, let p = self.panel else { return }
+                p.sharingType = (self.allowCapture || until != nil) ? .readOnly : .none
+            }
+        }.store(in: &bag)
         model.rowCountChanged.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.layout(animated: false) }
         }.store(in: &bag)
