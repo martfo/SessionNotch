@@ -39,5 +39,8 @@ that text again (byte-equal), and keeps the hook client unless `--purge`. A reco
 - The panel's capture exclusion works for `screencapture` on macOS 26.3. A Teams share is not checked.
 - The pulse is a Core Animation layer; entries within 2 s share one pulse (CPU under load 7.2 % → 3.0 %).
 - `tools/phase1/app-checks.sh` quits one instance by Apple Event; it skips that check when another instance runs.
+- Screenshots: capture only the panel's own window (`screencapture -x -o -l <window id>`, the id from
+  `--print-window-info`), from `--sample` in a temp `--data-dir` with `--allow-capture` and the run-only
+  `--position`/`--align` flags. Never use a region capture: it can hold whatever is behind the panel.
 - `./test.sh` gives every test process a temp home folder and socket, so no test reaches a running app. Event keys must be
   `local_<uuid>` or a UUID, and session ids a UUID; use `U("name")` in tests for a fixed made-up UUID.
