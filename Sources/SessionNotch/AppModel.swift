@@ -27,9 +27,37 @@ final class AppModel: ObservableObject {
     @Published private(set) var filter = ListFilter(
         showDone: UserDefaults.standard.bool(forKey: "showDone"),
         showOutsideDesktop: UserDefaults.standard.bool(forKey: "showOutsideDesktop"))
+    /// S-3, S-12, Rev 2: where the panel sits. Read with fallbacks; saved only by the user's own action (S-8).
+    @Published private(set) var panelSettings = PanelSettings.read(
+        position: UserDefaults.standard.string(forKey: "position"),
+        alignment: UserDefaults.standard.string(forKey: "alignment"),
+        displayID: UserDefaults.standard.object(forKey: "displayID") as? Int)
+    /// S-7: the panel's "⋯" button shows the same menu as the menu bar item. Set by the app delegate.
+    var showMenu: (() -> Void)?
+    /// Opens the Settings window. Set by the app delegate.
+    var openSettings: (() -> Void)?
+
+    func setPanelSettingsFromUser(_ s: PanelSettings) {
+        panelSettings = s
+        let d = UserDefaults.standard
+        d.set(s.position.rawValue, forKey: "position")
+        d.set(s.alignment.rawValue, forKey: "alignment")
+        if let id = s.displayID { d.set(Int(id), forKey: "displayID") } else { d.removeObject(forKey: "displayID") }
+    }
+
+    /// `--position`, `--align` and the UI self-test: for this run only, never saved (S-22).
+    func setPanelSettingsForRun(_ s: PanelSettings) { panelSettings = s }
+
+    /// Rev 2, change 4: position, display and list switches go back to their defaults. Hide names stays.
+    func resetToDefaults() {
+        setPanelSettingsFromUser(.defaults)
+        setShowDoneFromMenu(false)
+        setShowOutsideDesktopFromMenu(false)
+    }
+
     /// U8: the capture exclusion is lifted until this time (mono). Never saved: every start is excluded.
     @Published private(set) var captureAllowedUntil: TimeInterval?
-    static let captureAllowFor: TimeInterval = 60
+    nonisolated static let captureAllowFor: TimeInterval = 60
     /// The clock that the row texts use. It moves only while the list is open, and only when an age string
     /// changes (AC1.3-15).
     @Published private(set) var displayNow = Now.system()

@@ -17,7 +17,7 @@ import SessionNotchCore
 struct Options {
     var flags: Set<String> = []
     var values: [String: String] = [:]
-    static let valued: Set<String> = ["--data-dir", "--settings", "--bin-dir", "--hook-binary"]
+    static let valued: Set<String> = ["--data-dir", "--settings", "--bin-dir", "--hook-binary", "--position", "--align"]
 
     init(_ args: [String]) {
         var i = 0
@@ -65,6 +65,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installSignalHandlers()
         if let s = options.values["--settings"] { model.settingsPath = s }
         if options.has("--hide-names") { model.hideNames = true }
+        // S-22: `--position` and `--align` set the position for this run only; the user's setting does not change.
+        if options.values["--position"] != nil || options.values["--align"] != nil {
+            var s = model.panelSettings
+            if let p = options.values["--position"].flatMap(PanelPosition.init(rawValue:)) { s.position = p }
+            if let a = options.values["--align"].flatMap(PanelAlignment.init(rawValue:)) { s.alignment = a }
+            model.setPanelSettingsForRun(s)
+        }
         if options.has("--sample") {
             model.loadSample()
             model.serverStatus = "sample data (no socket)"
@@ -92,6 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.show()
         if options.has("--expanded") { panel.setExpanded(true) }
         setUpStatusItem()
+        settingsWindow = SettingsWindowController(model: model)
+        model.openSettings = { [weak self] in self?.settingsWindow?.show() }
+        model.showMenu = { [weak self] in
+            guard let menu = self?.statusItem.menu else { return }
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+        if options.has("--open-settings") { settingsWindow?.show() }
         if options.has("--ui-self-test") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in UISelfTest.run(delegate: self) }
         }
@@ -126,9 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let countsItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let hooksItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let hideNamesItem = NSMenuItem(title: "Hide names", action: #selector(toggleHideNames), keyEquivalent: "")
-    private let showDoneItem = NSMenuItem(title: "Show done sessions", action: #selector(toggleShowDone), keyEquivalent: "")
-    private let showOutsideItem = NSMenuItem(title: "Show sessions outside the desktop app",
-                                             action: #selector(toggleShowOutside), keyEquivalent: "")
+    var settingsWindow: SettingsWindowController?
     private let captureItem = NSMenuItem(title: "Allow screenshots for 60 seconds", action: #selector(allowCapture),
                                          keyEquivalent: "")
 
@@ -146,11 +158,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         hideNamesItem.target = self
         menu.addItem(hideNamesItem)
-        for item in [showDoneItem, showOutsideItem, captureItem] { item.target = self; menu.addItem(item) }
-        let clear = NSMenuItem(title: "Clear done rows", action: #selector(clearDone), keyEquivalent: "")
-        clear.target = self
-        menu.addItem(clear)
+        captureItem.target = self
+        menu.addItem(captureItem)
         menu.addItem(.separator())
+        // S-1: everything else lives in the Settings window.
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
         menu.addItem(NSMenuItem(title: "Quit SessionNotch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
         menuNeedsUpdate(menu)
@@ -162,15 +176,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             + (model.filter.showDone ? " · \(model.doneCount) done" : "")
         hooksItem.title = model.hookStatusText
         hideNamesItem.state = model.hideNames ? .on : .off
-        showDoneItem.state = model.filter.showDone ? .on : .off
-        showOutsideItem.state = model.filter.showOutsideDesktop ? .on : .off
         captureItem.state = model.captureAllowedUntil != nil ? .on : .off
     }
 
     @objc func toggleHideNames() { model.setHideNamesFromMenu(!model.hideNames) }
     @objc func clearDone() { model.clearDone() }
-    @objc func toggleShowDone() { model.setShowDoneFromMenu(!model.filter.showDone) }
-    @objc func toggleShowOutside() { model.setShowOutsideDesktopFromMenu(!model.filter.showOutsideDesktop) }
+    @objc func openSettings() { settingsWindow?.show() }
     @objc func allowCapture() { model.allowCapture() }
 }
 

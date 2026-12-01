@@ -62,22 +62,37 @@ final class PulseView: NSView {
     }
 }
 
+/// What the view needs to draw the pill for the current placement.
+@MainActor
+final class PanelLayoutState: ObservableObject {
+    @Published var pill: Placement.PillStyle = .normal
+    @Published var topInset: CGFloat = 0
+    @Published var position: PanelPosition = .belowMenuBar
+}
+
 @MainActor
 final class PanelController {
     let model: AppModel
     private var panel: NotchPanel!
     private var metrics = PanelMetrics(hasNotch: false, notchWidth: 0, notchHeight: 0)
+    private let layoutState = PanelLayoutState()
     private var pinnedOpen = false
     private var collapseWork: DispatchWorkItem?
     private var openWork: DispatchWorkItem?
     private var pulseView: PulseView?
     private var bag = Set<AnyCancellable>()
+    private var statusTimer: Timer?
 
     let allowCapture: Bool
     init(model: AppModel, allowCapture: Bool = false) { self.model = model; self.allowCapture = allowCapture }
 
-    /// The screen that holds the menu bar (AC1.3-15).
-    static func targetScreen() -> NSScreen? { NSScreen.screens.first }
+    /// S-12: the chosen display when it is present, else the display with the menu bar.
+    func targetScreen() -> NSScreen? {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return nil }
+        let ids = screens.map { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
+        return screens[model.panelSettings.displayIndex(available: ids)]
+    }
 
     static func metrics(for screen: NSScreen) -> PanelMetrics {
         let top = screen.safeAreaInsets.top
@@ -98,13 +113,14 @@ final class PanelController {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
+        // S-24: the status bar level is above the menu bar (main menu level). The window takes clicks only inside
+        // its own frame, so every other click reaches the menus and the status items.
         p.level = .statusBar
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         p.isMovable = false
         p.hidesOnDeactivate = false
         p.becomesKeyOnlyIfNeeded = true
-        // D18, AC1.3-12: excluded from screen capture where macOS honours it. `--allow-capture` is for the
-        // build session's own screenshots only.
+        // D18, AC1.3-12, S-18: excluded from screen capture in every position.
         p.sharingType = allowCapture ? .readOnly : .none
         panel = p
         rebuild()
@@ -129,16 +145,33 @@ final class PanelController {
         model.rowCountChanged.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.layout(animated: false) }
         }.store(in: &bag)
+        // S-8: a settings change takes effect at once.
+        model.$panelSettings.removeDuplicates().dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.rebuild() }
+        }.store(in: &bag)
+        // S-12, S-15: displays, the Dock and the menu bar change the screen parameters.
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rebuild() }
         }
+        // The Dock grows and shrinks with running apps (its span, S-14).
+        for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.layout(animated: false) }
+            }
+        }
     }
 
     private func rebuild() {
-        guard let screen = PanelController.targetScreen() else { return }
-        metrics = PanelController.metrics(for: screen)
-        let host = HoverHostingView(rootView: PanelView(model: model, metrics: metrics, onToggle: { [weak self] in self?.toggle() }))
+        guard let screen = targetScreen() else { return }
+        let base = PanelController.metrics(for: screen)
+        let s = model.panelSettings
+        // The notch shapes only a centred top position (S-16, S-28).
+        let wraps = base.hasNotch && s.alignment == .centre && (s.position == .belowMenuBar || s.position == .inMenuBar)
+        metrics = PanelMetrics(hasNotch: wraps, notchWidth: base.notchWidth, notchHeight: base.notchHeight,
+                               maxHeight: base.maxHeight)
+        let host = HoverHostingView(rootView: PanelView(model: model, metrics: metrics, layout: layoutState,
+                                                        onToggle: { [weak self] in self?.toggle() }))
         host.onHover = { [weak self] inside in self?.hover(inside) }
         let container = NSView()
         host.autoresizingMask = [.width, .height]
@@ -151,21 +184,40 @@ final class PanelController {
         host.frame = container.bounds
         pulse.frame = container.bounds
         layout(animated: false)
+        // S-25: in the menu bar, look at the status items now and then (frames only).
+        statusTimer?.invalidate()
+        statusTimer = nil
+        if s.position == .inMenuBar {
+            statusTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.layout(animated: false) }
+            }
+        }
     }
 
-    private func frame(on screen: NSScreen) -> NSRect {
-        let size = model.expanded ? metrics.expandedSize(rows: model.rowCount) : metrics.collapsedSize
-        let x = screen.frame.midX - size.width / 2
-        let top = metrics.hasNotch ? screen.frame.maxY : screen.visibleFrame.maxY - 4   // below the menu bar
-        return NSRect(x: x.rounded(), y: (top - size.height).rounded(), width: size.width, height: size.height)
+    /// The placement input for the current state.
+    func placementInput(on screen: NSScreen) -> PlacementInput {
+        let s = model.panelSettings
+        let base = model.expanded ? metrics.expandedSize(rows: model.rowCount) : metrics.collapsedSize
+        let size = model.expanded ? base : PanelPlacement.collapsedSize(s.position, base: base)
+        let bar = max(NSStatusBar.system.thickness, screen.frame.maxY - screen.visibleFrame.maxY)
+        return PlacementInput(position: s.position, alignment: s.alignment, screen: screen.frame,
+                              visible: screen.visibleFrame, menuBarHeight: min(bar, 44),
+                              hasNotch: screen.safeAreaInsets.top > 0, dock: DockReader.read(screen: screen),
+                              statusItems: s.position == .inMenuBar ? StatusItems.frames(on: screen) : [],
+                              size: size, expanded: model.expanded)
     }
 
     private func layout(animated: Bool) {
-        guard let screen = PanelController.targetScreen() else { return }
-        panel.setFrame(frame(on: screen), display: true, animate: animated)
+        guard let screen = targetScreen() else { return }
+        let p = PanelPlacement.place(placementInput(on: screen))
+        if layoutState.pill != p.pill { layoutState.pill = p.pill }
+        if layoutState.topInset != p.topInset { layoutState.topInset = p.topInset }
+        if layoutState.position != p.effective { layoutState.position = p.effective }
+        panel.setFrame(p.frame, display: true, animate: animated)
     }
 
     private func toggle() {
+        collapseWork?.cancel()
         pinnedOpen.toggle()
         model.expanded = pinnedOpen
     }
@@ -179,7 +231,11 @@ final class PanelController {
             openWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + PanelController.openDwell, execute: w)
         } else if !pinnedOpen {
-            let w = DispatchWorkItem { [weak self] in self?.model.expanded = false }
+            // The pin can change before the close runs (a click, or --expanded): check it again then.
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, !self.pinnedOpen else { return }
+                self.model.expanded = false
+            }
             collapseWork = w
             DispatchQueue.main.asyncAfter(deadline: .now() + PanelController.closeDelay, execute: w)
         }
@@ -191,6 +247,56 @@ final class PanelController {
     /// The panel's window number, for `screencapture -l`.
     var windowNumber: Int { panel.windowNumber }
     var frame: NSRect { panel.frame }
+    var pillStyle: Placement.PillStyle { layoutState.pill }
 
-    func setExpanded(_ on: Bool) { pinnedOpen = on; model.expanded = on }
+    func setExpanded(_ on: Bool) { collapseWork?.cancel(); openWork?.cancel(); pinnedOpen = on; model.expanded = on }
+}
+
+/// S-15: the Dock's edge, auto-hide and tile size from its own settings (read-only), and an estimate of its span.
+enum DockReader {
+    static func read(screen: NSScreen) -> DockInfo? {
+        let app = "com.apple.dock" as CFString
+        CFPreferencesAppSynchronize(app)
+        func value(_ k: String) -> Any? { CFPreferencesCopyAppValue(k as CFString, app) }
+        let edge = DockEdge(rawValue: (value("orientation") as? String) ?? "bottom") ?? .bottom
+        let autohide = (value("autohide") as? Bool) ?? ((value("autohide") as? Int) == 1)
+        let tile = CGFloat((value("tilesize") as? NSNumber)?.doubleValue ?? 48)
+        // The span: every Dock item is about one tile. Running regular apps plus kept apps over-counts, which is the
+        // safe side; a 25 % margin covers separators and spacing. The Dock is centred on its edge.
+        let kept = (value("persistent-apps") as? [Any])?.count ?? 0
+        let others = (value("persistent-others") as? [Any])?.count ?? 0
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.count
+        let recents = ((value("show-recents") as? Bool) ?? true) ? 3 : 0
+        let items = CGFloat(kept + running + others + recents + 2)
+        let length = items * tile * 1.25 + 32
+        let f = screen.frame
+        let mid = edge == .bottom ? f.midX : f.midY
+        let full = edge == .bottom ? f.width : f.height
+        let span: ClosedRange<CGFloat>? = length >= full ? nil : (mid - length / 2)...(mid + length / 2)
+        return DockInfo(edge: edge, autohide: autohide, tileSize: tile, span: span)
+    }
+}
+
+/// S-25: the frames of other apps' status items in the menu bar of `screen` (window frames only; no names).
+enum StatusItems {
+    static func frames(on screen: NSScreen) -> [CGRect] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let level = Int(CGWindowLevelForKey(.statusWindow))
+        let barTop = screen.frame.maxY
+        var out: [CGRect] = []
+        for w in list {
+            guard (w[kCGWindowLayer as String] as? Int) == level,
+                  (w[kCGWindowOwnerPID as String] as? Int32) != me,
+                  let b = w[kCGWindowBounds as String] as? [String: Any],
+                  let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+            // Window list frames have their origin top left of the main display; turn them into AppKit coordinates.
+            let flipped = CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)
+            if flipped.maxY >= barTop - 1 && flipped.minY >= barTop - 50 && screen.frame.intersects(flipped) {
+                out.append(flipped)
+            }
+        }
+        return out
+    }
 }

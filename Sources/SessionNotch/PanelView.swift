@@ -20,6 +20,7 @@ enum Palette {
 struct PanelView: View {
     @ObservedObject var model: AppModel
     let metrics: PanelMetrics
+    @ObservedObject var layout: PanelLayoutState
     let onToggle: () -> Void
 
     var body: some View {
@@ -30,15 +31,75 @@ struct PanelView: View {
         .clipShape(shape)
     }
 
+    /// A shape flush with the top edge only where the panel meets the top of the screen (notch, menu bar).
+    private var flushTop: Bool { metrics.hasNotch || (layout.position == .inMenuBar && (model.expanded || layout.pill != .dot)) }
+
     private var shape: some Shape {
-        UnevenRoundedRectangle(topLeadingRadius: metrics.hasNotch ? 0 : 14,
-                               bottomLeadingRadius: 14, bottomTrailingRadius: 14,
-                               topTrailingRadius: metrics.hasNotch ? 0 : 14, style: .continuous)
+        let r: CGFloat = layout.pill == .inBar && !model.expanded ? 7 : (layout.pill == .dot && !model.expanded ? 11 : 14)
+        return UnevenRoundedRectangle(topLeadingRadius: flushTop && model.expanded ? 0 : r,
+                                      bottomLeadingRadius: r, bottomTrailingRadius: r,
+                                      topTrailingRadius: flushTop && model.expanded ? 0 : r, style: .continuous)
     }
 
-    // MARK: Collapsed pill (AC1.3-14)
+    // MARK: Collapsed pill (AC1.3-14, S-19, S-24, S-25)
 
-    private var collapsed: some View {
+    @ViewBuilder private var collapsed: some View {
+        switch layout.pill {
+        case .upright: upright
+        case .dot: dot
+        case .inBar: inBar
+        case .normal: horizontal
+        }
+    }
+
+    /// S-19: the counts stacked on a side edge.
+    private var upright: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold))
+            Text(verbatim: "\(model.worksCount)").font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
+                .accessibilityLabel("\(model.worksCount) sessions work")
+            if model.waitsCount > 0 {
+                Circle().fill(Palette.alert).frame(width: 8, height: 8)
+                Text(verbatim: "\(model.waitsCount)").font(.system(size: 12, weight: .bold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(Palette.alert)
+                    .accessibilityLabel("\(model.waitsCount) sessions wait for you")
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { onToggle() }
+    }
+
+    /// S-24: a compact pill inside the menu bar.
+    private var inBar: some View {
+        HStack(spacing: 5) {
+            Text(verbatim: "\(model.worksCount)").font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
+                .accessibilityLabel("\(model.worksCount) sessions work")
+            if model.waitsCount > 0 {
+                Circle().fill(Palette.alert).frame(width: 7, height: 7)
+                Text(verbatim: "\(model.waitsCount)").font(.system(size: 12, weight: .bold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(Palette.alert)
+                    .accessibilityLabel("\(model.waitsCount) sessions wait for you")
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { onToggle() }
+    }
+
+    /// S-25: a dot when status items crowd the centre: orange while a session waits.
+    private var dot: some View {
+        Circle().fill(model.waitsCount > 0 ? Palette.alert : (model.worksCount > 0 ? Palette.works : Palette.done))
+            .frame(width: 10, height: 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { onToggle() }
+            .accessibilityLabel("\(model.waitsCount) sessions wait, \(model.worksCount) work")
+    }
+
+    private var horizontal: some View {
         HStack(spacing: 6) {
             Image(systemName: "sparkle").font(.system(size: 11, weight: .semibold))
             Text(verbatim: "\(model.worksCount)").font(.system(size: 13, weight: .semibold, design: .rounded)).monospacedDigit()
@@ -65,6 +126,7 @@ struct PanelView: View {
     private var expanded: some View {
         VStack(spacing: 0) {
             if metrics.hasNotch { Color.clear.frame(height: metrics.notchHeight) }
+            if layout.topInset > 0 { Color.clear.frame(height: layout.topInset) }   // S-23: the menu bar strip
             header
             if model.sessions.isEmpty {
                 empty
@@ -91,6 +153,13 @@ struct PanelView: View {
                 // U8: a clear mark while the panel can be captured.
                 Text(verbatim: "● screenshots on").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.red)
             }
+            // S-7: the same menu as the menu bar item, at the right end of the header in every position.
+            Button(action: { model.showMenu?() }) {
+                Image(systemName: "ellipsis.circle").font(.system(size: 14)).foregroundStyle(Color.white.opacity(0.7))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("SessionNotch menu")
+            .help("SessionNotch menu")
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14)

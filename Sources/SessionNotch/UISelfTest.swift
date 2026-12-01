@@ -50,17 +50,45 @@ enum UISelfTest {
         let menu = delegate.statusItem.menu!
         delegate.menuNeedsUpdate(menu)
         let titles = menu.items.map(\.title)
-        check("AC1.8-10, U5, U6, U8 menu items",
+        check("S-1 menu: counts, hooks, Hide names, Allow screenshots, Settings…, Quit; list switches moved to Settings",
               titles.contains { $0.contains("wait ·") && $0.contains("work ·") && !$0.contains("done") } &&
-              titles.contains("Hide names") && titles.contains("Clear done rows") && titles.contains("Quit SessionNotch") &&
-              titles.contains("Show done sessions") && titles.contains("Show sessions outside the desktop app") &&
-              titles.contains("Allow screenshots for 60 seconds"),
+              titles.contains("Hide names") && titles.contains("Allow screenshots for 60 seconds") &&
+              titles.contains("Settings…") && titles.contains("Quit SessionNotch") &&
+              !titles.contains("Show done sessions") && !titles.contains("Clear done rows"),
               titles.joined(separator: " | "))
         check("AC1.3-14 hook line in the menu", titles.contains { $0.hasPrefix("Hooks") || $0.hasPrefix("No hook") })
 
         if let first = rows.first {
             model.markCouldNotOpen(first.id)
             check("AC1.4-6 row shows 'could not open'", model.text(for: first).state == "could not open")
+        }
+
+        check("S-7 the header menu button has the menu", model.showMenu != nil && model.openSettings != nil)
+        check("Rev 2 change 7: the first start shows today's position",
+              model.panelSettings == PanelSettings.defaults || ProcessInfo.processInfo.arguments.contains("--position"))
+
+        // S-8, S-11, S-23: a position change takes effect at once (run only, never saved).
+        let savedPanel = model.panelSettings
+        let screen = NSScreen.screens.first!
+        model.setPanelSettingsForRun(PanelSettings(position: .bottom))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            check("S-11 Bottom: the pill sits at the bottom inside the visible frame",
+                  panel.frame.minY < screen.frame.midY && screen.visibleFrame.contains(panel.frame), "\(panel.frame)")
+            model.setPanelSettingsForRun(PanelSettings(position: .left))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            check("S-19 Left: an upright pill at the left edge",
+                  panel.frame.minX < screen.frame.midX && panel.frame.height > panel.frame.width, "\(panel.frame)")
+            model.setPanelSettingsForRun(PanelSettings(position: .inMenuBar))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            let inBar = screen.safeAreaInsets.top > 0 || (abs(panel.frame.maxY - screen.frame.maxY) <= 1
+                && panel.frame.height <= screen.frame.maxY - screen.visibleFrame.minY)
+            check("S-23 In the menu bar: the pill sits in the bar strip (or wraps the notch)", inBar, "\(panel.frame)")
+            model.setPanelSettingsForRun(savedPanel)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            check("S-8 back to the saved position", model.panelSettings == savedPanel)
         }
 
         // U8: the menu action lifts the capture exclusion, and it returns by itself (0.5 s here, 60 s in use).
