@@ -259,3 +259,20 @@ public struct PanelSettings: Equatable, Sendable {
     /// Rev 2, change 4: "Reset to defaults" (not Hide names).
     public static let defaults = PanelSettings()
 }
+
+/// S-26 (Rev 3): menu bar geometry from the Accessibility API. Only frames, never titles; nothing is stored.
+public enum MenuGeometry {
+    /// Accessibility frames have their origin at the top left of the main display; AppKit's is at the bottom left.
+    public static func appKitRect(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, mainHeight: CGFloat) -> CGRect {
+        CGRect(x: x, y: mainHeight - y - height, width: width, height: height)
+    }
+
+    /// The span of the front app's menus as one obstacle: from the leftmost to the rightmost menu item in the
+    /// menu bar of `screen`. Nil when there is no item there.
+    public static func menuExtent(_ items: [CGRect], screen: CGRect, menuBarHeight: CGFloat) -> CGRect? {
+        let bar = CGRect(x: screen.minX, y: screen.maxY - menuBarHeight, width: screen.width, height: menuBarHeight)
+        let inBar = items.filter { $0.width > 0 && $0.intersects(bar) }
+        guard let minX = inBar.map(\.minX).min(), let maxX = inBar.map(\.maxX).max() else { return nil }
+        return CGRect(x: minX, y: bar.minY, width: maxX - minX, height: menuBarHeight)
+    }
+}

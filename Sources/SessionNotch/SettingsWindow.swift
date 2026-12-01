@@ -50,7 +50,11 @@ struct SettingsView: View {
 
     private var position: Binding<PanelPosition> {
         Binding(get: { model.panelSettings.position },
-                set: { var s = model.panelSettings; s.position = $0; model.setPanelSettingsFromUser(s) })
+                set: {
+                    var s = model.panelSettings; s.position = $0; model.setPanelSettingsFromUser(s)
+                    // S-26 (Rev 3): the only automatic request: when the user picks "In the menu bar" here.
+                    if $0 == .inMenuBar && !MenuDetection.granted { MenuDetection.request() }
+                })
     }
     private var alignment: Binding<PanelAlignment> {
         Binding(get: { model.panelSettings.alignment },
@@ -80,9 +84,25 @@ struct SettingsView: View {
                 }
                 .accessibilityLabel("Display")
                 if model.panelSettings.position == .inMenuBar {
-                    Text(verbatim: "The pill sits in the middle of the menu bar. If status items reach it, it shrinks to a dot or moves below the bar. A long app menu can sit under it; then choose \"Below the menu bar\".")
+                    Text(verbatim: "The pill sits in the middle of the menu bar. If status items or long app menus reach it, it shrinks to a dot or moves below the bar.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                // S-26 (Rev 3): the grant state, read-only, checked every 2 s while this window shows.
+                TimelineView(.periodic(from: .now, by: 2)) { _ in
+                    let granted = MenuDetection.granted
+                    HStack {
+                        Text(verbatim: granted ? "Menu detection: on (Accessibility allowed)"
+                                               : "Menu detection: off (Accessibility not allowed)")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityLabel(granted ? "Menu detection is on" : "Menu detection is off")
+                        Spacer()
+                        Button("Allow menu detection") { MenuDetection.request() }
+                            .disabled(granted)
+                            .accessibilityLabel("Allow menu detection: opens the Accessibility request")
+                    }
+                }
+                Text(verbatim: "Menu detection reads only where the front app's menus sit, never their names. Without it, a long menu can sit under the pill.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("List") {
                 Toggle("Show done sessions", isOn: Binding(get: { model.filter.showDone },

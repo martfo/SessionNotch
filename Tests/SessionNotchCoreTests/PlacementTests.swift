@@ -159,3 +159,32 @@ import SessionNotchCore
         #expect(b.minX == 64)
     }
 }
+
+/// S-26 (Rev 3): long app menus count as an obstacle, like status items.
+@Suite struct MenuDetectionTests {
+    let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+
+    @Test func flipAndExtent() {
+        // An item at the top left in Accessibility coordinates: y 0, height 30, on a 1080 pt main display.
+        let r = MenuGeometry.appKitRect(x: 10, y: 0, width: 40, height: 30, mainHeight: 1080)
+        #expect(r == CGRect(x: 10, y: 1050, width: 40, height: 30))
+        let items = [CGRect(x: 10, y: 1050, width: 40, height: 30), CGRect(x: 50, y: 1050, width: 900, height: 30),
+                     CGRect(x: 0, y: 500, width: 10, height: 10)]   // not in the bar
+        #expect(MenuGeometry.menuExtent(items, screen: screen, menuBarHeight: 30) == CGRect(x: 10, y: 1050, width: 940, height: 30))
+        #expect(MenuGeometry.menuExtent([], screen: screen, menuBarHeight: 30) == nil)
+    }
+
+    @Test func longMenusMakeThePillYield() {
+        func place(menuMaxX: CGFloat) -> Placement {
+            let menus = MenuGeometry.menuExtent([CGRect(x: 10, y: 1050, width: menuMaxX - 10, height: 30)], screen: screen,
+                                                menuBarHeight: 30)!
+            return PanelPlacement.place(PlacementInput(position: .inMenuBar, alignment: .centre, screen: screen,
+                                                       visible: CGRect(x: 0, y: 0, width: 1920, height: 1050),
+                                                       menuBarHeight: 30, hasNotch: false, dock: nil, statusItems: [menus],
+                                                       size: CGSize(width: 150, height: 28), expanded: false))
+        }
+        #expect(place(menuMaxX: 600).pill == .inBar)          // short menus: the full pill
+        #expect(place(menuMaxX: 935).pill == .dot)            // reaches the 80 pt pill, not the 22 pt dot
+        #expect(place(menuMaxX: 1200).effective == .belowMenuBar)
+    }
+}

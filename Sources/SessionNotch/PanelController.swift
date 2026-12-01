@@ -155,7 +155,9 @@ final class PanelController {
             MainActor.assumeIsolated { self?.rebuild() }
         }
         // The Dock grows and shrinks with running apps (its span, S-14).
-        for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+        // didActivate: a new front app brings its own menus (S-26).
+        for n in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+                  NSWorkspace.didActivateApplicationNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.layout(animated: false) }
             }
@@ -199,11 +201,17 @@ final class PanelController {
         let s = model.panelSettings
         let base = model.expanded ? metrics.expandedSize(rows: model.rowCount) : metrics.collapsedSize
         let size = model.expanded ? base : PanelPlacement.collapsedSize(s.position, base: base)
-        let bar = max(NSStatusBar.system.thickness, screen.frame.maxY - screen.visibleFrame.maxY)
+        let bar = min(44, max(NSStatusBar.system.thickness, screen.frame.maxY - screen.visibleFrame.maxY))
+        var obstacles: [CGRect] = []
+        if s.position == .inMenuBar {
+            obstacles = StatusItems.frames(on: screen)
+            // S-26 (Rev 3): with the user's Accessibility grant, long app menus count too.
+            if let menus = MenuDetection.menuExtent(on: screen, menuBarHeight: bar) { obstacles.append(menus) }
+        }
         return PlacementInput(position: s.position, alignment: s.alignment, screen: screen.frame,
-                              visible: screen.visibleFrame, menuBarHeight: min(bar, 44),
+                              visible: screen.visibleFrame, menuBarHeight: bar,
                               hasNotch: screen.safeAreaInsets.top > 0, dock: DockReader.read(screen: screen),
-                              statusItems: s.position == .inMenuBar ? StatusItems.frames(on: screen) : [],
+                              statusItems: obstacles,
                               size: size, expanded: model.expanded)
     }
 
@@ -298,5 +306,44 @@ enum StatusItems {
             }
         }
         return out
+    }
+}
+
+/// S-26 (Rev 3): the front app's menu bar extent through the Accessibility API. It asks for the permission only
+/// on the user's action in Settings, never at start. It reads only positions and sizes of the menu bar items,
+/// never titles or content, and keeps nothing.
+@MainActor
+enum MenuDetection {
+    static var granted: Bool { AXIsProcessTrusted() }
+
+    /// Shows the standard system prompt. The user grants the permission in System Settings.
+    static func request() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    static func menuExtent(on screen: NSScreen, menuBarHeight: CGFloat) -> CGRect? {
+        guard granted, let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let ax = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(ax, 0.2)
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, kAXMenuBarAttribute as CFString, &bar) == .success, let bar,
+              CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        var children: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXChildrenAttribute as CFString, &children) == .success,
+              let items = children as? [AXUIElement] else { return nil }
+        let mainHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        var frames: [CGRect] = []
+        for item in items {
+            var pos: CFTypeRef?, size: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(item, kAXPositionAttribute as CFString, &pos) == .success,
+                  AXUIElementCopyAttributeValue(item, kAXSizeAttribute as CFString, &size) == .success,
+                  let pos, let size else { continue }
+            var p = CGPoint.zero, s = CGSize.zero
+            guard AXValueGetValue(pos as! AXValue, .cgPoint, &p), AXValueGetValue(size as! AXValue, .cgSize, &s) else { continue }
+            frames.append(MenuGeometry.appKitRect(x: p.x, y: p.y, width: s.width, height: s.height, mainHeight: mainHeight))
+        }
+        return MenuGeometry.menuExtent(frames, screen: screen.frame, menuBarHeight: menuBarHeight)
     }
 }
