@@ -74,7 +74,9 @@ kill -TERM $P; wait $P
 python3 -I -c "
 import json,sys
 a=json.load(open('$D/before-kill.json'))['store']['sessions']; b=json.load(open('$D/snapshot.json'))['store']['sessions']
-sys.exit(0 if sorted(a)==sorted(b) and all(a[k]['state']==b[k]['state'] for k in a) else 1)" && ok "AC1.6-4 after SIGKILL and restart the rows and states are those of the last write" || bad "AC1.6-4 rows after restart differ"
+# DF-1: a restored works row is unknown; every other state stays.
+want=lambda s: 'unknown' if s=='works' else s
+sys.exit(0 if sorted(a)==sorted(b) and all(want(a[k]['state'])==b[k]['state'] for k in a) else 1)" && ok "AC1.6-4 after SIGKILL and restart the rows are those of the last write (works restored as unknown, DF-1)" || bad "AC1.6-4 rows after restart differ"
 F=$(stat -f %Lp $D/snapshot.json); [[ $F == 600 ]] && ok "AC1.6-3 snapshot mode 0600" || bad "AC1.6-3 snapshot mode $F"
 xattr -p com.apple.metadata:com_apple_backup_excludeItem $D/snapshot.json >/dev/null 2>&1 && ok "AC1.6-6 snapshot excluded from backup (xattr set)" || bad "AC1.6-6 backup exclusion xattr missing"
 rm -rf $D
