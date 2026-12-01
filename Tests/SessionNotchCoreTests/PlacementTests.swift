@@ -62,6 +62,52 @@ import SessionNotchCore
         #expect(far.pill == .inBar)
     }
 
+    @Test func s23_stepBelowReason() {
+        #expect(PanelPlacement.place(input(.inMenuBar)).steppedBelow == nil)
+        let over = CGRect(x: 950, y: 1050, width: 30, height: 30)
+        #expect(PanelPlacement.place(input(.inMenuBar, items: [over])).steppedBelow == .noSpace)
+        #expect(PanelPlacement.place(input(.inMenuBar, notch: true)).steppedBelow == .notch)
+        #expect(PanelPlacement.place(input(.belowMenuBar)).steppedBelow == nil)
+    }
+
+    @Test func s23_checkPassesInTheBarWithRoom() {
+        let i = input(.inMenuBar)
+        let v = MenuBarCheck.verify(i, frame: PanelPlacement.place(i).frame)
+        #expect(v.ok && v.note.hasPrefix("room: 80 pt"))
+        // The dot when only the dot fits.
+        let d = input(.inMenuBar, items: [CGRect(x: 985, y: 1050, width: 40, height: 30)])
+        #expect(MenuBarCheck.verify(d, frame: PanelPlacement.place(d).frame).ok)
+    }
+
+    @Test func s23_checkPassesBelowWithNoSpace() {
+        // Another 80 pt pill in the bar centre (as a second SessionNotch that sits in the bar).
+        let other = CGRect(x: 920, y: 1050, width: 80, height: 30)
+        let i = input(.inMenuBar, items: [other])
+        let p = PanelPlacement.place(i)
+        #expect(p.effective == .belowMenuBar && p.steppedBelow == .noSpace)
+        let v = MenuBarCheck.verify(i, frame: p.frame)
+        #expect(v.ok && v.note.hasPrefix("no space"))
+    }
+
+    @Test func s23_checkFailsBelowAlthoughRoomExists() {
+        let i = input(.inMenuBar)
+        let wrong = PanelPlacement.place(input(.belowMenuBar)).frame
+        let v = MenuBarCheck.verify(i, frame: wrong)
+        #expect(!v.ok && v.note.contains("not in the bar"))
+    }
+
+    @Test func s23_checkFailsInTheBarAlthoughItOverlaps() {
+        let other = CGRect(x: 920, y: 1050, width: 80, height: 30)
+        let i = input(.inMenuBar, items: [other])
+        let wrong = CGRect(x: 920, y: 1050, width: 80, height: 30)
+        #expect(!MenuBarCheck.verify(i, frame: wrong).ok)
+        // Room for the dot only, but the 80 pt pill is shown and meets the item.
+        let near = CGRect(x: 985, y: 1050, width: 40, height: 30)
+        let j = input(.inMenuBar, items: [near])
+        let v = MenuBarCheck.verify(j, frame: CGRect(x: 920, y: 1050, width: 80, height: 30))
+        #expect(!v.ok && v.note.contains("overlaps"))
+    }
+
     @Test func s13_bottomAboveAVisibleDock() {
         // A visible Dock at the bottom takes 70 pt: the visible frame starts at 70.
         let vis = CGRect(x: 0, y: 70, width: 1920, height: 980)

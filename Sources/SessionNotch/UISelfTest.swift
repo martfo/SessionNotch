@@ -82,9 +82,11 @@ enum UISelfTest {
             model.setPanelSettingsForRun(PanelSettings(position: .inMenuBar))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            let inBar = screen.safeAreaInsets.top > 0 || (abs(panel.frame.maxY - screen.frame.maxY) <= 1
-                && panel.frame.height <= screen.frame.maxY - screen.visibleFrame.minY)
-            check("S-23 In the menu bar: the pill sits in the bar strip (or wraps the notch)", inBar, "\(panel.frame)")
+            // S-23 (revised): judge the frame against the obstacles the app saw. Another window in the bar centre
+            // (for example a second SessionNotch that sits in the bar) leaves "no space", and stepping below is right.
+            let verdict = MenuBarCheck.verify(delegate.panel!.placementInput(on: screen), frame: panel.frame)
+            check("S-23 In the menu bar: in the bar when room exists, below the bar only when there is no space",
+                  verdict.ok, verdict.note)
             model.setPanelSettingsForRun(savedPanel)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
@@ -109,7 +111,9 @@ enum UISelfTest {
             // a click" is a manual check; the two checks above prove the panel cannot activate.
             var failed = 0
             for (name, ok, note) in results {
-                print((ok ? "PASS " : "FAIL ") + name + (note.isEmpty || ok ? "" : " (\(note))"))
+                // S-23 always prints its geometry, so a pass records why the pill sits where it sits.
+                let showNote = !note.isEmpty && (!ok || name.hasPrefix("S-23"))
+                print((ok ? "PASS " : "FAIL ") + name + (showNote ? " (\(note))" : ""))
                 if !ok { failed += 1 }
             }
             print("UI self-test: \(results.count - failed) of \(results.count) checks passed")

@@ -85,6 +85,16 @@ public struct Placement: Equatable, Sendable {
     public var effective: PanelPosition
     /// A clear strip at the top of the expanded panel (the notch, or the menu bar in S-23).
     public var topInset: CGFloat
+    /// Why "In the menu bar" did not use the bar (S-25, S-28). Nil when the pill sits in the bar or another
+    /// position was chosen.
+    public var steppedBelow: StepBelowReason? = nil
+
+    public enum StepBelowReason: String, Equatable, Sendable {
+        /// S-25: status items or app menus leave no room in the bar centre, not even for the dot.
+        case noSpace = "no space"
+        /// S-28: a camera notch takes the bar centre, so the pill wraps it.
+        case notch
+    }
 }
 
 public enum PanelPlacement {
@@ -110,23 +120,21 @@ public enum PanelPlacement {
     /// S-23 to S-28.
     static func inMenuBar(_ i: PlacementInput) -> Placement {
         // S-28: on a notched display the centre of the bar is the notch, so the pill wraps it as today.
-        if i.hasNotch { return belowMenuBar(PlacementInputWith(i, position: .belowMenuBar, alignment: .centre)) }
+        if i.hasNotch {
+            var p = belowMenuBar(PlacementInputWith(i, position: .belowMenuBar, alignment: .centre))
+            p.steppedBelow = .notch
+            return p
+        }
         let barBottom = i.screen.maxY - i.menuBarHeight   // S-27: the same strip when the bar hides itself
         let mid = i.screen.midX
-        func fits(_ w: CGFloat) -> Bool {
-            let r = CGRect(x: mid - w / 2 - statusGap, y: barBottom, width: w + 2 * statusGap, height: i.menuBarHeight)
-            return !i.statusItems.contains { $0.intersects(r) }
-        }
-        let width: CGFloat
-        let style: Placement.PillStyle
-        if fits(inBarWidth) { width = inBarWidth; style = .inBar }
-        else if fits(dotWidth) { width = dotWidth; style = .dot }
-        else {
+        guard let style = barRoom(i) else {
             // S-25: no room even for the dot: step below the bar.
             var p = belowMenuBar(PlacementInputWith(i, position: .belowMenuBar, alignment: .centre))
             p.effective = .belowMenuBar
+            p.steppedBelow = .noSpace
             return p
         }
+        let width = style == .inBar ? inBarWidth : dotWidth
         if i.expanded {
             // The list hangs from the top of the bar and keeps the bar strip clear, so the pointer stays inside.
             let h = i.size.height + i.menuBarHeight
@@ -135,6 +143,25 @@ public enum PanelPlacement {
         }
         return Placement(frame: round(CGRect(x: mid - width / 2, y: barBottom, width: width, height: i.menuBarHeight)),
                          pill: style, effective: .inMenuBar, topInset: 0)
+    }
+
+    /// The bar strip of a display (S-27: the same strip when the bar hides itself).
+    public static func barStrip(_ i: PlacementInput) -> CGRect {
+        CGRect(x: i.screen.minX, y: i.screen.maxY - i.menuBarHeight, width: i.screen.width, height: i.menuBarHeight)
+    }
+
+    /// The room for a pill of width `w` in the bar centre, with the status gap on both sides.
+    public static func centreSlot(_ i: PlacementInput, width w: CGFloat) -> CGRect {
+        let strip = barStrip(i)
+        return CGRect(x: i.screen.midX - w / 2 - statusGap, y: strip.minY, width: w + 2 * statusGap, height: strip.height)
+    }
+
+    /// S-24, S-25: the pill that fits in the bar centre (the 80 pt pill, else the dot), or nil for "no space".
+    public static func barRoom(_ i: PlacementInput) -> Placement.PillStyle? {
+        func fits(_ w: CGFloat) -> Bool { !i.statusItems.contains { $0.intersects(centreSlot(i, width: w)) } }
+        if fits(inBarWidth) { return .inBar }
+        if fits(dotWidth) { return .dot }
+        return nil
     }
 
     /// S-10 (today's top position) with S-16 and the Rev 2 alignment.
@@ -274,5 +301,45 @@ public enum MenuGeometry {
         let inBar = items.filter { $0.width > 0 && $0.intersects(bar) }
         guard let minX = inBar.map(\.minX).min(), let maxX = inBar.map(\.maxX).max() else { return nil }
         return CGRect(x: minX, y: bar.minY, width: maxX - minX, height: menuBarHeight)
+    }
+}
+
+/// S-23 check for a running app: is the pill frame shown true for the input the app used?
+/// It passes when the pill is in the bar and room exists, and when the pill steps below and there is no room.
+/// It fails when the pill steps below although room exists, or sits in the bar although it overlaps an obstacle.
+public enum MenuBarCheck {
+    public struct Verdict: Equatable, Sendable {
+        public var ok: Bool
+        /// One line of geometry for the test output: room, pill width, the rule that decided.
+        public var note: String
+    }
+
+    public static func verify(_ i: PlacementInput, frame f: CGRect) -> Verdict {
+        let strip = PanelPlacement.barStrip(i)
+        let inBar = abs(f.maxY - strip.maxY) <= 1 && abs(f.minY - strip.minY) <= 1
+        let below = f.maxY <= strip.minY + 1
+        let blockers = i.statusItems.filter { $0.intersects(PanelPlacement.centreSlot(i, width: PanelPlacement.dotWidth)) }
+        func g(_ r: CGRect) -> String { "(\(Int(r.minX)), \(Int(r.minY)), \(Int(r.width)), \(Int(r.height)))" }
+        if i.hasNotch {
+            return Verdict(ok: abs(f.maxY - i.screen.maxY) <= 1, note: "notch: the pill wraps it, frame \(g(f))")
+        }
+        switch PanelPlacement.barRoom(i) {
+        case .some(let style):
+            let width = style == .inBar ? PanelPlacement.inBarWidth : PanelPlacement.dotWidth
+            let overlaps = i.statusItems.filter { $0.intersects(f) }
+            if !inBar {
+                return Verdict(ok: false, note: "room for \(Int(width)) pt exists, but the pill is not in the bar: frame \(g(f))")
+            }
+            if !overlaps.isEmpty {
+                return Verdict(ok: false, note: "the pill is in the bar but overlaps \(overlaps.map(g).joined(separator: " ")): frame \(g(f))")
+            }
+            return Verdict(ok: true, note: "room: \(Int(width)) pt pill in the bar, frame \(g(f))")
+        case .none:
+            if !below {
+                return Verdict(ok: false, note: "no space, but the pill stays in the bar: frame \(g(f))")
+            }
+            return Verdict(ok: true, note: "no space: the centre slot \(g(PanelPlacement.centreSlot(i, width: PanelPlacement.dotWidth))) "
+                + "meets \(blockers.map(g).joined(separator: " ")); the pill steps below: frame \(g(f))")
+        }
     }
 }
