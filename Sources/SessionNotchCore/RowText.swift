@@ -16,11 +16,17 @@ public struct RowText: Equatable, Sendable {
         switch s.state {
         case .waits: state = "waits for you"
         case .done: state = "done"
-        case .works:
-            let quiet = now.mono - s.lastEventMono
-            state = quiet >= SessionStore.quietAfter ? "works, quiet for \(Int(quiet / 60)) min" : "works"
+        case .works: state = "works"
+        case .unknown:
+            // DF-1: restored from the snapshot. DF-3, DF-4: silent while the app runs.
+            state = s.asOf != nil ? "state unknown" : "no event for \(Int(max(0, now.mono - s.lastEventMono) / 60)) min"
         }
-        let age = s.asOf.map { "as of " + hhmm($0, timeZone) } ?? ageText(now.mono - s.lastEventMono)
+        let age: String
+        if s.state == .unknown {
+            age = "since " + hhmm(s.asOf ?? s.lastEventWall, timeZone)
+        } else {
+            age = s.asOf.map { "as of " + hhmm($0, timeZone) } ?? ageText(now.mono - s.lastEventMono)
+        }
         if hideNames { return RowText(primary: nil, secondary: nil, state: state, age: age) }
         var secondary: String
         if s.title != nil {

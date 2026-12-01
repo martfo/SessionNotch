@@ -8,12 +8,16 @@ public enum SessionState: String, Codable, Sendable {
     case works
     /// The turn ended; the next move is the user's.
     case done
+    /// The app cannot tell: the row comes from the snapshot in "works", or it had no event for a long time while in
+    /// "works" (DF-1, DF-3, DF-4). Events may have been lost while the app was off, or a turn was stopped by the user.
+    case unknown
 
     var groupRank: Int {
         switch self {
         case .waits: return 0
         case .works: return 1
-        case .done: return 2
+        case .unknown: return 2
+        case .done: return 3
         }
     }
 }
@@ -68,6 +72,8 @@ public struct Session: Codable, Equatable, Sendable, Identifiable {
     public var waitEntries: Int
     /// Set when the row comes from the snapshot in "works" or "waits": shows "as of HH:MM" until the next event.
     public var asOf: Date?
+    /// The name of the last event that touched the row (DF-3, DF-4). Nil in a snapshot from an older version.
+    public var lastEvent: String?
 
     /// The last path component of the cwd.
     public var folderName: String {
@@ -94,8 +100,10 @@ public struct SessionStore: Codable, Equatable, Sendable {
     /// A request for a tool that does not show a question waits this long before the row shows "waits" (D9,
     /// AC1.2-13). The one named constant. The final value comes from real use (AC1.2-22).
     public static let waitLimit: TimeInterval = 4
-    /// A "works" row with no event for this long shows "works, quiet for N min" (AC1.2-18).
+    /// A "works" row whose last event is PreToolUse (a tool runs) turns "unknown" after this long with no event (DF-4).
     public static let quietAfter: TimeInterval = 30 * 60
+    /// A "works" row whose last event is not PreToolUse turns "unknown" after this long with no event (DF-3).
+    public static let silentAfter: TimeInterval = 10 * 60
     /// A "done" row with no event for this long is removed (D15).
     public static let doneExpiry: TimeInterval = 12 * 3600
     /// A Notification `permission_prompt` with no open request within this time after a PostToolUse is late (AC1.2-15).
@@ -118,6 +126,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
     public var waitingCount: Int { sessions.values.filter { $0.state == .waits }.count }
     public var workingCount: Int { sessions.values.filter { $0.state == .works }.count }
     public var doneCount: Int { sessions.values.filter { $0.state == .done }.count }
+    public var unknownCount: Int { sessions.values.filter { $0.state == .unknown }.count }
     /// The sum of `waitEntries` of all rows. The panel pulses when it rises.
     public var waitEntriesTotal: Int { sessions.values.reduce(0) { $0 + $1.waitEntries } }
 
@@ -155,7 +164,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
                         lastEventMono: now.mono, lastEventWall: now.wall, stateSinceMono: now.mono,
                         turnStartMono: now.mono, waitSinceMono: nil, stateClientTs: e.ts, requests: [:],
                         waitWithoutRequest: false, lastPostToolUseMono: nil, lastStartSessionToolMono: nil,
-                        waitEntries: 0, asOf: nil)
+                        waitEntries: 0, asOf: nil, lastEvent: nil)
             isNew = true
             if e.event == "SessionStart", e.source == "startup" { s.startedBy = parentLabel(now: now, excluding: key) }
         }
@@ -188,7 +197,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
         let tool = e.tool
         switch e.event {
         case "SessionStart":
-            base = nil
+            base = s.state == .unknown ? .done : nil   // DF-7: a fresh start ends the doubt
         case "UserPromptSubmit":
             s.requests = [:]
             s.waitWithoutRequest = false
@@ -226,13 +235,14 @@ public struct SessionStore: Codable, Equatable, Sendable {
             s.waitWithoutRequest = false
             base = .done
         case "SubagentStop":
-            base = nil   // AC1.2-16: no state change, whatever the agent type
+            // AC1.2-16: no state change, whatever the agent type. DF-7: an "unknown" row is in a turn again.
+            base = s.state == .unknown ? .works : nil
         default:
             return false
         }
 
         let target = SessionStore.target(for: s, base: base)
-        if target == .works && s.state == .done && !isNew { s.turnStartMono = now.mono }
+        if target == .works && (s.state == .done || s.state == .unknown) && !isNew { s.turnStartMono = now.mono }
         setState(&s, target, e, now, isNew: isNew)
         touch(&s, e, now)
         sessions[key] = s
@@ -280,6 +290,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
         s.lastEventMono = now.mono
         s.lastEventWall = now.wall
         s.asOf = nil
+        s.lastEvent = e.event
         if let t = e.title, t != s.title { s.title = t }
         if let m = e.permissionMode { s.permissionMode = m }
         if let t = e.tool { s.lastTool = t }
@@ -312,7 +323,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
     public mutating func tick(now: Now) -> Bool {
         var changed = false
         for (key, var s) in sessions {
-            if s.state == .done && now.mono - s.lastEventMono > SessionStore.doneExpiry {
+            if (s.state == .done || s.state == .unknown) && now.mono - s.lastEventMono > SessionStore.doneExpiry {
                 sessions.removeValue(forKey: key)
                 changed = true
                 continue
@@ -328,7 +339,14 @@ public struct SessionStore: Codable, Equatable, Sendable {
                 s.waitSinceMono = now.mono
                 s.waitEntries += 1
             }
-            if promoted { sessions[key] = s; changed = true }
+            if promoted { sessions[key] = s; changed = true; continue }
+            if s.state == .works && now.mono - s.lastEventMono >= SessionStore.silentLimit(s) {
+                // DF-3, DF-4: no state-change time from a client event, so AC1.2-19 is not affected.
+                s.state = .unknown
+                s.stateSinceMono = now.mono
+                sessions[key] = s
+                changed = true
+            }
         }
         return changed
     }
@@ -341,12 +359,21 @@ public struct SessionStore: Codable, Equatable, Sendable {
                 let d = r.since + SessionStore.waitLimit
                 best = min(best ?? d, d)
             }
-            if s.state == .done {
+            if s.state == .done || s.state == .unknown {
                 let d = s.lastEventMono + SessionStore.doneExpiry + 1
+                best = min(best ?? d, d)
+            }
+            if s.state == .works {
+                let d = s.lastEventMono + SessionStore.silentLimit(s)
                 best = min(best ?? d, d)
             }
         }
         return best
+    }
+
+    /// DF-3, DF-4: how long a "works" row may be silent before it turns "unknown".
+    static func silentLimit(_ s: Session) -> TimeInterval {
+        s.lastEvent == "PreToolUse" ? quietAfter : silentAfter
     }
 
     // MARK: - User actions
@@ -364,7 +391,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
 
     // MARK: - Order (AC1.3-13)
 
-    /// waits (oldest wait first), works (newest turn start first), done (newest first). Every sort key is a time
+    /// waits (oldest wait first), works (newest turn start first), unknown and done (newest first). Every sort key is a time
     /// of a state change, so the order changes only when a row changes state.
     public var sorted: [Session] {
         sessions.values.sorted { a, b in
@@ -375,7 +402,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
                 if x != y { return x < y }
             case .works:
                 if a.turnStartMono != b.turnStartMono { return a.turnStartMono > b.turnStartMono }
-            case .done:
+            case .done, .unknown:
                 if a.stateSinceMono != b.stateSinceMono { return a.stateSinceMono > b.stateSinceMono }
             }
             return a.id < b.id
@@ -385,7 +412,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
     // MARK: - Snapshot support
 
     /// Prepares a store read from a snapshot: rebases mono times to this boot, keeps only rows that the rules keep,
-    /// and marks "works" and "waits" rows with "as of" (AC1.6-5). `savedMono` and `savedWall` are the clocks at write.
+    /// turns "works" rows "unknown" (DF-1) and marks "waits" rows with "as of" (AC1.6-5, DF-2). `savedMono` and `savedWall` are the clocks at write.
     public mutating func restore(savedMono: TimeInterval, savedWall: Date, now: Now) {
         let away = max(0, now.wall.timeIntervalSince(savedWall))
         let shift = now.mono - savedMono - away
@@ -397,7 +424,9 @@ public struct SessionStore: Codable, Equatable, Sendable {
             s.lastPostToolUseMono = nil
             s.lastStartSessionToolMono = nil
             for k in s.requests.keys { s.requests[k]?.since += shift }
-            if s.state == .works || s.state == .waits { s.asOf = s.asOf ?? s.lastEventWall }
+            // DF-1: a restored "works" row may have lost its Stop while the app was off. DF-2: "waits" stays.
+            if s.state == .works { s.state = .unknown; s.stateSinceMono = now.mono }
+            if s.state != .done { s.asOf = s.asOf ?? s.lastEventWall }
             sessions[key] = s
         }
         // Rows restored past their limits go now; restored pending requests do not pulse (no tick promotion

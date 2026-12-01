@@ -203,23 +203,76 @@ import SessionNotchCore
         #expect(s.count == 0)
     }
 
-    @Test func ac1_2_18_quietWorksStaysWaitsNeverExpiresDoneGoesAfter12h() {
+    /// AC1.2-18 as changed by DF-3, DF-4 and DF-5 (hub build note, 1 December 2026).
+    @Test func ac1_2_18_silentWorksTurnsUnknownWaitsNeverExpiresDoneGoesAfter12h() {
         var s = SessionStore()
         s.apply(ev("UserPromptSubmit", "w"), now: at(0))
         s.apply(ev("PreToolUse", "q", tool: "AskUserQuestion"), now: at(0))
         s.apply(ev("Stop", "d"), now: at(0))
         s.tick(now: at(31 * 60))
-        #expect(s.sessions["w"]?.state == .works)
-        #expect(RowText.make(s.sessions["w"]!, now: at(31 * 60)).state == "works, quiet for 31 min")
+        #expect(s.sessions["w"]?.state == .unknown)      // never "done" without Stop, StopFailure or SessionEnd
+        #expect(RowText.make(s.sessions["w"]!, now: at(31 * 60)).state == "no event for 31 min")
+        #expect(s.workingCount == 0 && s.unknownCount == 1)
         s.tick(now: at(12 * 3600))
         #expect(s.sessions["d"]?.state == .done)
         s.tick(now: at(12 * 3600 + 1))
         #expect(s.sessions["d"] == nil)
+        #expect(s.sessions["w"] == nil)                   // DF-5: "unknown" goes after 12 hours, like "done"
         s.tick(now: at(30 * 24 * 3600))
         #expect(s.sessions["q"]?.state == .waits)
-        #expect(s.sessions["w"]?.state == .works)   // never "done" without Stop, StopFailure or SessionEnd
         s.apply(ev("Stop", "d"), now: at(30 * 24 * 3600 + 5))
         #expect(s.sessions["d"]?.state == .done)     // a later event brings the row back
+    }
+
+    /// DF-3: 10 minutes of silence after any event but PreToolUse. DF-4: 30 minutes while a tool runs.
+    @Test func df3_df4_silenceLimits() {
+        var s = SessionStore()
+        s.apply(ev("UserPromptSubmit", "a"), now: at(0))                 // the model thinks
+        s.apply(ev("UserPromptSubmit", "b"), now: at(0))
+        s.apply(ev("PreToolUse", "b", tool: "Bash"), now: at(1))         // a tool runs
+        #expect(s.nextDeadline() == 600)
+        s.tick(now: at(599))
+        #expect(s.sessions["a"]?.state == .works)
+        s.tick(now: at(600))
+        #expect(s.sessions["a"]?.state == .unknown)
+        #expect(s.sessions["b"]?.state == .works)
+        s.tick(now: at(1 + 1800 - 1))
+        #expect(s.sessions["b"]?.state == .works)
+        s.tick(now: at(1 + 1800))
+        #expect(s.sessions["b"]?.state == .unknown)
+        let row = RowText.make(s.sessions["b"]!, now: at(1801), timeZone: TimeZone(identifier: "UTC")!)
+        #expect(row.state == "no event for 30 min" && row.age.hasPrefix("since "))
+        #expect(s.sorted.map(\.id) == ["b", "a"])                       // DF-5: unknown group, newest first
+        #expect(s.waitEntriesTotal == 0)                                  // DF-5: no pulse
+    }
+
+    /// DF-7: any new event sets the state by the normal rules; AC1.2-19 still holds.
+    @Test func df7_newEventEndsUnknown() {
+        var s = SessionStore()
+        s.apply(ev("UserPromptSubmit", "a", ts: 10), now: at(0))
+        s.tick(now: at(600))
+        #expect(s.sessions["a"]?.state == .unknown)
+        s.apply(ev("PostToolUse", "a", tool: "Bash", ts: 9), now: at(601))      // older than the last state change
+        #expect(s.sessions["a"]?.state == .unknown)
+        s.apply(ev("PostToolUse", "a", tool: "Bash", ts: 11), now: at(602))
+        #expect(s.sessions["a"]?.state == .works)
+        #expect(s.sessions["a"]?.turnStartMono == 602)
+        s.tick(now: at(1202))
+        s.apply(ev("SubagentStop", "a", agent: "x", ts: 12), now: at(1203))
+        #expect(s.sessions["a"]?.state == .works)
+        s.tick(now: at(1803))
+        s.apply(ev("PermissionRequest", "a", tool: "Bash", ts: 13), now: at(1804))
+        s.tick(now: at(1808))
+        #expect(s.sessions["a"]?.state == .waits)
+        #expect(s.waitEntriesTotal == 1)
+        var t = SessionStore()
+        t.apply(ev("UserPromptSubmit", "c", ts: 1), now: at(0))
+        t.tick(now: at(600))
+        t.apply(ev("SessionStart", "c", source: "clear", ts: 2), now: at(601))
+        #expect(t.sessions["c"]?.state == .done)
+        t.tick(now: at(700))
+        t.apply(ev("Stop", "c", ts: 3), now: at(701))
+        #expect(t.sessions["c"]?.state == .done)
     }
 
     @Test func ac1_2_21_sleepAndClockChangeDoNotCount() {

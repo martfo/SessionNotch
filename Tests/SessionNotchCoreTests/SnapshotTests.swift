@@ -28,7 +28,7 @@ import SessionNotchCore
         let later = Now(mono: 5, wall: at(130).wall.addingTimeInterval(600))
         let back = Snapshot.read(from: url, now: later)
         #expect(Set(back.sessions.keys) == ["w", "q", "d", "p"])
-        #expect(back.sessions["w"]?.state == .works)
+        #expect(back.sessions["w"]?.state == .unknown)     // DF-1
         #expect(back.sessions["w"]?.title == "Working one")
         #expect(back.sessions["q"]?.state == .waits)
         #expect(back.sessions["d"]?.state == .done)
@@ -36,7 +36,10 @@ import SessionNotchCore
         #expect(back.sessions["w"]?.asOf != nil && back.sessions["q"]?.asOf != nil)
         #expect(back.sessions["d"]?.asOf == nil)
         let row = RowText.make(back.sessions["w"]!, now: later, timeZone: TimeZone(identifier: "UTC")!)
-        #expect(row.age.hasPrefix("as of "))
+        #expect(row.state == "state unknown" && row.age.hasPrefix("since "))   // DF-1
+        let q = RowText.make(back.sessions["q"]!, now: later, timeZone: TimeZone(identifier: "UTC")!)
+        #expect(q.state == "waits for you" && q.age.hasPrefix("as of "))        // DF-2
+        #expect(back.workingCount == 0 && back.waitingCount == 2)
         // Ages continue: the "done" row's last event is 10 min 10 s old.
         #expect(RowText.ageText(later.mono - back.sessions["d"]!.lastEventMono) == "10 min")
         // The next event of the key clears "as of".
@@ -52,7 +55,7 @@ import SessionNotchCore
         let back = Snapshot.read(from: url, now: Now(mono: 1, wall: at(130).wall.addingTimeInterval(13 * 3600)))
         #expect(back.sessions["d"] == nil)
         #expect(back.sessions["q"]?.state == .waits)
-        #expect(back.sessions["w"]?.state == .works)
+        #expect(back.sessions["w"] == nil)   // DF-1, DF-5: restored as "unknown", gone after 12 hours like "done"
     }
 
     /// AC1.6-2 and AC1.6-6: missing, empty, corrupt or unknown version gives an empty list.
@@ -117,8 +120,7 @@ import SessionNotchCore
 
     /// Defect 2026-12-01 (regression): the app is off while a turn ends. The Stop event is lost (fail-open, D5).
     /// After the restart the restored row must not count as a working session for ever.
-    /// Expected behaviour is not built yet: the hub decides the fix. `withKnownIssue` keeps the run green and
-    /// reports when the fix makes the expectations pass, so the marker must then go.
+    /// DF-1 and DF-5 fix it: the restored row is "unknown" and does not count.
     @Test func defect_stopLostWhileAppIsOff() throws {
         let url = try tempURL(); defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         var s = SessionStore()
@@ -127,12 +129,11 @@ import SessionNotchCore
         try Snapshot.write(s, to: url, now: at(104))
         // The app is off from 104 to 125. PostToolUse (110) and Stop (121) go nowhere.
         var back = Snapshot.read(from: url, now: at(125))
-        #expect(back.sessions["w"]?.asOf != nil)              // built: the row says "as of HH:MM"
+        #expect(back.sessions["w"]?.asOf != nil)
+        #expect(back.sessions["w"]?.state == .unknown)        // DF-1: at once, not after 30 min
         back.tick(now: at(125 + SessionStore.quietAfter + 60))  // no event for more than 30 min
-        withKnownIssue("A restored works row stays works and is counted for ever") {
-            #expect(back.sessions["w"]?.state != .works)
-            #expect(back.workingCount == 0)
-        }
+        #expect(back.sessions["w"]?.state == .unknown)
+        #expect(back.workingCount == 0)
         // A later event from the session corrects the row at once.
         back.apply(HookEvent(event: "Stop", key: "w", cwd: "/a/works", ts: 3), now: at(125 + SessionStore.quietAfter + 61))
         #expect(back.sessions["w"]?.state == .done)

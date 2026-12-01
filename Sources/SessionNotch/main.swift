@@ -151,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         model.refreshHooksStatus()
-        countsItem.title = "\(model.waitsCount) wait · \(model.worksCount) work · \(model.doneCount) done"
+        countsItem.title = "\(model.waitsCount) wait · \(model.worksCount) work · \(model.unknownCount) unknown · \(model.doneCount) done"
         hooksItem.title = model.hookStatusText
         hideNamesItem.state = model.hideNames ? .on : .off
     }

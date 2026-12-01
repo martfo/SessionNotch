@@ -9,6 +9,7 @@ final class AppModel: ObservableObject {
     @Published fileprivate(set) var waitsCount = 0
     @Published fileprivate(set) var worksCount = 0
     @Published fileprivate(set) var doneCount = 0
+    @Published fileprivate(set) var unknownCount = 0
     /// The sum of "waits" entries of all rows (AC1.5-1). The value at start is the baseline (AC1.6-5).
     private(set) var waitEntriesTotal = 0
     /// Rises when the pill must pulse. Entries within `pulseGap` of the last pulse share it, so a burst of
@@ -95,6 +96,7 @@ final class AppModel: ObservableObject {
         set(\.waitsCount, store.waitingCount)
         set(\.worksCount, store.workingCount)
         set(\.doneCount, store.doneCount)
+        set(\.unknownCount, store.unknownCount)
         let total = store.waitEntriesTotal
         if total > waitEntriesTotal && pulseBaselineSet {
             let now = ProcessInfo.processInfo.systemUptime

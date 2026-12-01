@@ -6,11 +6,13 @@ enum Palette {
     static let alert = Color.orange
     static let works = Color(red: 0.35, green: 0.65, blue: 1.0)
     static let done = Color(white: 0.6)
+    static let unknown = Color(white: 0.45)
     static func color(_ s: SessionState) -> Color {
         switch s {
         case .waits: return alert
         case .works: return works
         case .done: return done
+        case .unknown: return unknown
         }
     }
 }
@@ -82,7 +84,7 @@ struct PanelView: View {
             if model.waitsCount > 0 {
                 Text(verbatim: "\(model.waitsCount) wait").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.alert)
             }
-            Text(verbatim: "\(model.worksCount) work · \(model.doneCount) done").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(verbatim: "\(model.worksCount) work · " + (model.unknownCount > 0 ? "\(model.unknownCount) unknown · " : "") + "\(model.doneCount) done").font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
