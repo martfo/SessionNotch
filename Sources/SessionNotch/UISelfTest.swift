@@ -27,7 +27,7 @@ enum UISelfTest {
         check("AC1.3-15 age timer stops when the list closes", !model.ageTimerRunning)
 
         let rows = model.sessions
-        check("sample rows loaded", rows.count == 6, "\(rows.count)")
+        check("sample rows loaded", rows.count == 7, "\(rows.count)")
         model.hideNames = true
         check("AC1.3-12 Hide names: no title and no folder in any row",
               rows.allSatisfy { model.text(for: $0).primary == nil && model.text(for: $0).secondary == nil })

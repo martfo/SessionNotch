@@ -236,6 +236,7 @@ final class AppModel: ObservableObject {
             ("local_00000000-0000-4000-8000-000000000004", "/Users/demo/Work/Hub", "Weekly review", ["UserPromptSubmit", "Stop"], 1800),
             ("local_00000000-0000-4000-8000-000000000005", "/Users/demo/Scripts/sensor-log", "Chart the sensor data", ["UserPromptSubmit", "PostToolUse:Bash"], 300),
             ("local_00000000-0000-4000-8000-000000000006", "/Users/demo/Work/Notes", nil, ["SessionStart"], 7200),
+            ("local_00000000-0000-4000-8000-000000000007", "/Users/demo/Scripts/build-tools", "Long refactor", ["UserPromptSubmit", "PostToolUse:Edit"], 900),
         ]
         for (key, cwd, title, events, age) in rows {
             for (i, name) in events.enumerated() {
@@ -249,6 +250,7 @@ final class AppModel: ObservableObject {
                 store.apply(e, now: Now(mono: t, wall: Date().addingTimeInterval(t - base)))
             }
         }
+        store.tick(now: Now(mono: base, wall: Date()))   // the silent sample row turns "unknown" (DF-3)
         publish(save: false)
     }
 }
