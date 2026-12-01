@@ -272,6 +272,26 @@ func percentile(_ xs: [Double], _ p: Double) -> Double {
         #expect(waitUntil { !server.bytes.isEmpty })
     }
 
+    /// D20, U9-2: the real hook binary sends only the question boolean for a wrap-up call; the text never leaves.
+    @Test func u9_realHookSendsNoQuestionText() throws {
+        let bin = try #require(hookBinary())
+        let marker = "ASK-TEXT-MARKER-91c4"
+        let tmp = TempDir(); defer { tmp.remove() }
+        try FileManager.default.createDirectory(atPath: tmp.path, withIntermediateDirectories: true)
+        let server = try RawServer(path: tmp.socket, mode: .capture); defer { server.stop() }
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PreToolUse", "session_id": U("q9"), "cwd": "/Users/demo/p",
+            "tool_name": HookEvent.wrapUpTool, "transcript_path": "/x/\(marker).jsonl",
+            "tool_input": ["ask": "Can I \(marker)?", "recap": marker, "actions": [["label": marker]]]])
+        let r = try runHook(bin, stdin: .data(payload), env: ["SESSIONNOTCH_SOCKET": tmp.socket,
+                                                              "CLAUDE_CODE_HOST_SESSION_ID": "local_" + U("q9")])
+        #expect(r.status == 0 && r.out.isEmpty && r.err.isEmpty)
+        #expect(waitUntil { !server.bytes.isEmpty })
+        let wire = String(decoding: server.bytes, as: UTF8.self)
+        #expect(!wire.contains(marker) && !wire.contains("Can I"))
+        #expect(wire.contains(#""question":true"#))
+    }
+
     /// The send timeout holds when the socket buffer is full (in-process, tiny send buffer, never-read peer).
     @Test func ac1_1_8_sendIsBoundedWhenTheBufferIsFull() throws {
         let tmp = TempDir(); defer { tmp.remove() }

@@ -172,3 +172,84 @@ import SessionNotchCore
         #expect(s.counts(now: at(10), filter: f).works == 2)
     }
 }
+
+/// U9, D20: a turn that ends with a wrap-up question shows "question for you".
+@Suite struct QuestionTests {
+    let key = "local_00000000-0000-4000-8000-0000000000d1"
+    let sid = "00000000-0000-4000-8000-0000000000d2"
+    let marker = "QUESTION-TEXT-MARKER-7f3a"
+
+    func payload(_ event: String, tool: String, input: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["hook_event_name": event, "session_id": sid, "cwd": "/Users/demo/p",
+                                                    "tool_name": tool, "tool_input": input])
+    }
+
+    /// U9-1, U9-2: one boolean, from the wrap-up tool only; the ask text never reaches the wire.
+    @Test func u9_hookSendsOnlyABoolean() throws {
+        let env = ["CLAUDE_CODE_HOST_SESSION_ID": key]
+        for event in ["PreToolUse", "PostToolUse"] {
+            let e = try #require(HookEvent.fromHookPayload(try payload(event, tool: HookEvent.wrapUpTool,
+                input: ["ask": "Should I \(marker)?", "recap": "r \(marker)", "blocked": true,
+                        "actions": [["label": marker]]]), environment: env))
+            #expect(e.question == true)
+            let line = String(decoding: try e.encodedLine(), as: UTF8.self)
+            #expect(!line.contains(marker) && !line.contains("Should I"))
+            #expect(line.contains(#""question":true"#))
+            let o = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+            #expect(Set(o.keys).isSubset(of: ["v", "event", "key", "session_id", "cwd", "project", "permission_mode",
+                                              "tool", "question", "ts"]))
+        }
+        // No ask, an empty ask, or white space only: false.
+        for input: [String: Any] in [["recap": "r"], ["ask": ""], ["ask": "  \n"], ["ask": 5]] {
+            let e = try #require(HookEvent.fromHookPayload(try payload("PreToolUse", tool: HookEvent.wrapUpTool, input: input), environment: env))
+            #expect(e.question == false)
+        }
+        // Any other tool: the input is not read and no flag is sent.
+        let other = try #require(HookEvent.fromHookPayload(try payload("PreToolUse", tool: "AskUserQuestion",
+                                                                        input: ["ask": marker]), environment: env))
+        #expect(other.question == nil)
+        #expect(!String(decoding: try other.encodedLine(), as: UTF8.self).contains(marker))
+        // A flag on another event or tool is dropped on receive.
+        let forged = Data(#"{"v":2,"event":"Stop","key":"\#(key)","session_id":"\#(sid)","question":true,"ts":5}"#.utf8)
+        #expect(HookEvent.decodeLine(forged)?.question == nil)
+    }
+
+    func ev(_ name: String, tool: String? = nil, question: Bool? = nil, ts: Double) -> HookEvent {
+        HookEvent(event: name, key: key, sessionID: sid, cwd: "/Users/demo/p", tool: tool, question: question, ts: ts)
+    }
+
+    /// U9-3 to U9-6.
+    @Test func u9_questionTurnWaitsUntilTheNextPrompt() {
+        var s = SessionStore()
+        s.apply(ev("UserPromptSubmit", ts: 1), now: at(0))
+        s.apply(ev("PreToolUse", tool: HookEvent.wrapUpTool, question: true, ts: 2), now: at(5))
+        s.apply(ev("PostToolUse", tool: HookEvent.wrapUpTool, question: true, ts: 3), now: at(5.1))
+        #expect(s.sessions[key]?.state == .works)
+        s.apply(ev("Stop", ts: 4), now: at(6))
+        #expect(s.sessions[key]?.state == .waits)
+        #expect(s.waitEntriesTotal == 1)                                            // pulses as a wait
+        #expect(RowText.make(s.sessions[key]!, now: at(7)).state == "question for you")
+        #expect(s.visible(now: at(600), filter: ListFilter()).count == 1)          // U5: stays in the list
+        s.tick(now: at(5000))
+        #expect(s.sessions[key]?.state == .waits)                                   // waits never expire
+        s.apply(ev("Notification", ts: 5), now: at(5001))                           // idle_prompt etc.: no change
+        s.apply(ev("UserPromptSubmit", ts: 6), now: at(5002))
+        #expect(s.sessions[key]?.state == .works)
+        // No leak into a later turn: this turn has no wrap-up question.
+        s.apply(ev("PreToolUse", tool: "Bash", ts: 7), now: at(5003))
+        s.apply(ev("Stop", ts: 8), now: at(5004))
+        #expect(s.sessions[key]?.state == .done)
+        #expect(RowText.make(s.sessions[key]!, now: at(5005)).state == "done")
+        // A wrap-up without a question: done. The last wrap-up call of the turn counts.
+        s.apply(ev("UserPromptSubmit", ts: 9), now: at(5006))
+        s.apply(ev("PreToolUse", tool: HookEvent.wrapUpTool, question: true, ts: 10), now: at(5007))
+        s.apply(ev("PreToolUse", tool: HookEvent.wrapUpTool, question: false, ts: 11), now: at(5008))
+        s.apply(ev("Stop", ts: 12), now: at(5009))
+        #expect(s.sessions[key]?.state == .done)
+        // StopFailure (an API error) is not a question.
+        s.apply(ev("UserPromptSubmit", ts: 13), now: at(5010))
+        s.apply(ev("PreToolUse", tool: HookEvent.wrapUpTool, question: true, ts: 14), now: at(5011))
+        s.apply(ev("StopFailure", ts: 15), now: at(5012))
+        #expect(s.sessions[key]?.state == .done)
+    }
+}

@@ -76,6 +76,10 @@ public struct Session: Codable, Equatable, Sendable, Identifiable {
     public var asOf: Date?
     /// The name of the last event that touched the row (DF-3, DF-4). Nil in a snapshot from an older version.
     public var lastEvent: String?
+    /// D20 (U9): the last wrap-up call of this turn held a question. Cleared by Stop and UserPromptSubmit.
+    public var questionPending: Bool?
+    /// D20 (U9): the turn ended with a question for the user, so the row waits. Cleared by the next turn or tool.
+    public var questionWaiting: Bool?
 
     /// The last path component of the project folder, else of the first cwd (U3).
     public var folderName: String {
@@ -166,7 +170,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
                         lastEventMono: now.mono, lastEventWall: now.wall, stateSinceMono: now.mono,
                         turnStartMono: now.mono, waitSinceMono: nil, stateClientTs: e.ts, requests: [:],
                         waitWithoutRequest: false, lastPostToolUseMono: nil, lastStartSessionToolMono: nil,
-                        waitEntries: 0, asOf: nil, lastEvent: nil)
+                        waitEntries: 0, asOf: nil, lastEvent: nil, questionPending: nil, questionWaiting: nil)
             isNew = true
             if e.event == "SessionStart", e.source == "startup" { s.startedBy = parentLabel(now: now, excluding: key) }
         }
@@ -184,6 +188,8 @@ public struct SessionStore: Codable, Equatable, Sendable {
             if e.reason == "clear" && key != e.sessionID {
                 s.requests = [:]
                 s.waitWithoutRequest = false
+                s.questionPending = nil
+                s.questionWaiting = nil
                 setState(&s, .done, e, now)
                 touch(&s, e, now)
                 sessions[key] = s
@@ -203,16 +209,22 @@ public struct SessionStore: Codable, Equatable, Sendable {
         case "UserPromptSubmit":
             s.requests = [:]
             s.waitWithoutRequest = false
+            s.questionPending = nil
+            s.questionWaiting = nil
             base = .works
             if s.state != .works || isNew { s.turnStartMono = now.mono }
         case "PreToolUse":
             s.waitWithoutRequest = false
+            s.questionWaiting = nil
+            if tool == HookEvent.wrapUpTool, let q = e.question { s.questionPending = q }
             if let t = tool, SessionStore.questionTools.contains(t) {
                 s.requests[t] = OpenRequest(since: s.requests[t]?.since ?? now.mono, waiting: true)
             }
             base = .works
         case "PostToolUse", "PostToolUseFailure", "PermissionDenied":
             s.waitWithoutRequest = false
+            s.questionWaiting = nil
+            if e.event == "PostToolUse", tool == HookEvent.wrapUpTool, let q = e.question { s.questionPending = q }
             if let t = tool { s.requests.removeValue(forKey: t) }
             if e.event == "PostToolUse" { s.lastPostToolUseMono = now.mono }
             if e.event == "PostToolUse", tool == SessionStore.startSessionTool { s.lastStartSessionToolMono = now.mono }
@@ -235,7 +247,10 @@ public struct SessionStore: Codable, Equatable, Sendable {
         case "Stop", "StopFailure":
             s.requests = [:]
             s.waitWithoutRequest = false
-            base = .done
+            // D20 (U9): a turn that ends with a wrap-up question waits for the user.
+            s.questionWaiting = (e.event == "Stop" && s.questionPending == true) ? true : nil
+            s.questionPending = nil
+            base = s.questionWaiting == true ? .waits : .done
         case "SubagentStop":
             // AC1.2-16: no state change, whatever the agent type. DF-7: an "unknown" row is in a turn again.
             base = s.state == .unknown ? .works : nil
@@ -267,7 +282,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
     }
 
     static func target(for s: Session, base: SessionState?) -> SessionState {
-        if s.waitWithoutRequest || s.requests.values.contains(where: \.waiting) { return .waits }
+        if s.waitWithoutRequest || s.questionWaiting == true || s.requests.values.contains(where: \.waiting) { return .waits }
         if let base { return base }
         if s.state == .waits { return .works }
         return s.state

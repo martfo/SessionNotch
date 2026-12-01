@@ -30,11 +30,18 @@ public struct HookEvent: Codable, Equatable, Sendable {
     public var agentType: String?
     /// Session title (payload `session_title`).
     public var title: String?
+    /// D20 (U9): true when a wrap-up call holds a question (`ask` present and not empty). Only on PreToolUse and
+    /// PostToolUse of `wrapUpTool`; nil on every other event. The question text itself is never read into this
+    /// type, so it cannot reach the wire.
+    public var question: Bool?
     /// Seconds since 1970, set by the hook client (wall clock of the client).
     public var ts: Double
 
+    /// The one tool whose input the hook program may look at (D20).
+    public static let wrapUpTool = "mcp__ccd_turn__wrap_up"
+
     enum CodingKeys: String, CodingKey {
-        case v, event, key, cwd, project, tool, source, reason, title, ts
+        case v, event, key, cwd, project, tool, source, reason, title, question, ts
         case sessionID = "session_id"
         case permissionMode = "permission_mode"
         case notificationType = "notification_type"
@@ -44,7 +51,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
     public init(event: String, key: String, sessionID: String? = nil, cwd: String? = nil, project: String? = nil,
                 permissionMode: String? = nil, tool: String? = nil, notificationType: String? = nil,
                 source: String? = nil, reason: String? = nil, agentType: String? = nil, title: String? = nil,
-                ts: Double = Date().timeIntervalSince1970) {
+                question: Bool? = nil, ts: Double = Date().timeIntervalSince1970) {
         self.v = HookEvent.protocolVersion
         self.event = event
         self.key = key
@@ -58,6 +65,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
         self.reason = reason
         self.agentType = agentType
         self.title = title
+        self.question = question
         self.ts = ts
     }
 
@@ -138,6 +146,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
         e.reason = reason.flatMap { HookEvent.knownReasons.contains($0) ? $0 : nil }
         e.agentType = HookEvent.clean(agentType, max: HookEvent.maxAgentTypeLength)
         e.title = HookEvent.clean(title, max: HookEvent.maxTitleLength)
+        if !(e.tool == HookEvent.wrapUpTool && (e.event == "PreToolUse" || e.event == "PostToolUse")) { e.question = nil }
         return e
     }
 
@@ -157,6 +166,13 @@ public struct HookEvent: Codable, Equatable, Sendable {
         var host = environment["CLAUDE_CODE_HOST_SESSION_ID"]
         if host?.isEmpty == true { host = nil }
         if let h = host, !isID(h) { host = nil }
+        // D20: for the wrap-up tool only, derive one boolean from `tool_input.ask`. No other input is read, and the
+        // text is not kept: only whether it holds a character that is not white space.
+        var question: Bool?
+        if str("tool_name") == wrapUpTool, event == "PreToolUse" || event == "PostToolUse" {
+            let input = obj["tool_input"] as? [String: Any]
+            question = (input?["ask"] as? String).map { !$0.allSatisfy(\.isWhitespace) } ?? false
+        }
         var project = environment["CLAUDE_PROJECT_DIR"]
         if project?.isEmpty == true { project = nil }
         let e = HookEvent(event: event, key: host ?? sid, sessionID: sid, cwd: str("cwd"), project: project,
@@ -164,7 +180,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
                           notificationType: str("notification_type"),
                           source: event == "SessionStart" ? str("source") : nil,
                           reason: event == "SessionEnd" ? str("reason") : nil,
-                          agentType: str("agent_type"), title: str("session_title"),
+                          agentType: str("agent_type"), title: str("session_title"), question: question,
                           ts: (now.timeIntervalSince1970 * 1000).rounded() / 1000)
         return e.sanitized()
     }

@@ -304,6 +304,15 @@ final class AppModel: ObservableObject {
                 store.apply(e, now: Now(mono: t, wall: Date().addingTimeInterval(t - base)))
             }
         }
+        // D20 (U9): one sample turn that ended with a wrap-up question.
+        let qk = "local_00000000-0000-4000-8000-000000000008", qs = "sample-0008"
+        for (i, (name, tool, q)) in [("UserPromptSubmit", nil, nil), ("PreToolUse", HookEvent.wrapUpTool, true),
+                                    ("Stop", nil, nil)].enumerated() as EnumeratedSequence<[(String, String?, Bool?)]> {
+            let t = base - 200 + Double(i)
+            store.apply(HookEvent(event: name, key: qk, sessionID: qs, cwd: "/Users/demo/Scripts/site", tool: tool,
+                                  title: "Plan the release", question: q, ts: Double(i + 1)),
+                        now: Now(mono: t, wall: Date().addingTimeInterval(t - base)))
+        }
         store.tick(now: Now(mono: base, wall: Date()))   // the silent sample row turns "unknown" (DF-3)
         publish(save: false)
     }

@@ -28,12 +28,14 @@ enum UISelfTest {
 
         let rows = model.sessions
         // U5: the 7 sample rows include 2 old "done" rows, which the default list does not show.
-        check("U5 sample list shows 5 rows, no done row", rows.count == 5 && !rows.contains { $0.state == .done },
+        check("U5 sample list shows 6 rows, no done row", rows.count == 6 && !rows.contains { $0.state == .done },
               "\(rows.count)")
         let defaultFilter = model.filter
         model.expanded = true
         model.setFilterForRun(ListFilter(showDone: true))
-        check("U5 Show done sessions shows all 7 rows", model.sessions.count == 7, "\(model.sessions.count)")
+        check("U5 Show done sessions shows all 8 rows", model.sessions.count == 8, "\(model.sessions.count)")
+        check("U9 the sample question row shows 'question for you'",
+              model.sessions.contains { model.text(for: $0).state == "question for you" })
         model.setFilterForRun(defaultFilter)
         model.expanded = false
         let saved = UserDefaults.standard.object(forKey: "hideNames") as? Bool

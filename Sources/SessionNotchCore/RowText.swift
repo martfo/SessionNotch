@@ -14,7 +14,7 @@ public struct RowText: Equatable, Sendable {
                             timeZone: TimeZone = .current) -> RowText {
         let state: String
         switch s.state {
-        case .waits: state = "waits for you"
+        case .waits: state = s.questionWaiting == true ? "question for you" : "waits for you"
         case .done: state = "done"
         case .works: state = "works"
         case .unknown:

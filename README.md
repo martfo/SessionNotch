@@ -90,6 +90,11 @@ copies first.
   session id, the working folder, the permission mode, the tool name, the notification type, the session title and
   a time. It never sends prompt text, tool input or output, messages or transcript paths. The same check runs again
   in the app on receive.
+- **One exception: a question flag.** For one tool only, the desktop app's turn wrap-up
+  (`mcp__ccd_turn__wrap_up`), the hook program checks whether the call holds a question (its `ask` field is not
+  empty). It sends only that yes or no. It never sends, stores or logs the question text, its length or a hash
+  of it, and it reads no other tool's input. The app then shows the session as "question for you" instead of
+  "done" until your next prompt.
 - **No network code.** The app and the hook program contain no network code and open no network connection. They
   talk over a Unix domain socket in `~/Library/Application Support/SessionNotch/`, which only your user can open.
 - **Local state.** The app keeps a small snapshot of the list in the same folder (mode 0600, excluded from backups)
