@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import UserNotifications
+import SessionNotchCore
 
 /// W-1: the alert for a session that waits too long. The sound needs no permission. The notification asks for the
 /// notification permission only when the user turns it on in Settings. Both fail open (D5): no error reaches the user.
@@ -27,10 +28,12 @@ final class WaitAlerter {
     }
 }
 
-/// W-2: the global shortcut ⌃⌥⌘W through the Carbon hot key API. It needs no Accessibility or Input Monitoring
+/// W-2: the global shortcut through the Carbon hot key API. It needs no Accessibility or Input Monitoring
 /// permission, and it sees only its own key combination, never other key presses.
 @MainActor
 final class GlobalShortcut {
+    enum Result: Equatable { case registered, inUse, failed }
+
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private let action: () -> Void
@@ -40,24 +43,26 @@ final class GlobalShortcut {
 
     var isRegistered: Bool { ref != nil }
 
-    /// Registers ⌃⌥⌘W. Returns false when another app holds the combination (fail open: nothing else changes).
+    /// Registers the combination in place of any earlier one. Fails open (D5): on failure no shortcut is active.
     @discardableResult
-    func register() -> Bool {
-        guard ref == nil else { return true }
+    func register(_ combo: ShortcutCombo) -> Result {
+        unregister()
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         if handler == nil {
             let status = InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
                 DispatchQueue.main.async { MainActor.assumeIsolated { GlobalShortcut.current?.action() } }
                 return noErr
             }, 1, &spec, nil, &handler)
-            guard status == noErr else { return false }
+            guard status == noErr else { return .failed }
         }
         let id = EventHotKeyID(signature: OSType(0x534E_5457), id: 1)   // "SNTW"
-        let mods = UInt32(controlKey | optionKey | cmdKey)
-        let status = RegisterEventHotKey(UInt32(kVK_ANSI_W), mods, id, GetApplicationEventTarget(), 0, &ref)
-        guard status == noErr else { ref = nil; return false }
+        let status = RegisterEventHotKey(combo.keyCode, combo.carbonModifiers, id, GetApplicationEventTarget(), 0, &ref)
+        guard status == noErr else {
+            ref = nil
+            return status == OSStatus(eventHotKeyExistsErr) ? .inUse : .failed
+        }
         GlobalShortcut.current = self
-        return true
+        return .registered
     }
 
     func unregister() {

@@ -60,15 +60,40 @@ final class AppModel: ObservableObject {
         d.set(Int(w.longWaitAfter / 60), forKey: "longWaitAfterMin")
         d.set(w.shortcutOn, forKey: "shortcutOn")
         if w.notification && !old.notification { alerter?.requestNotificationPermission() }
-        if w.shortcutOn != old.shortcutOn { shortcutChanged?(w.shortcutOn) }
+        if w.shortcutOn != old.shortcutOn { refreshShortcut() }
         displayNow = .system()
         scheduleDeadline()
     }
 
     /// For the UI self-test: changes the wait settings for this run only (never saved).
     func setWaitSettingsForRun(_ w: WaitSettings) { waitSettings = w; scheduleDeadline() }
-    /// W-2: the delegate registers or removes the global shortcut.
-    var shortcutChanged: ((Bool) -> Void)?
+    /// W-2: the key combination, saved only when the user records one in Settings.
+    @Published private(set) var shortcutCombo = ShortcutCombo.read(
+        keyCode: UserDefaults.standard.object(forKey: "shortcutKeyCode") as? Int,
+        modifiers: UserDefaults.standard.object(forKey: "shortcutModifiers") as? Int,
+        keyLabel: UserDefaults.standard.string(forKey: "shortcutKeyLabel"))
+    /// W-2: the result of the last registration, for the Settings window. Nil in test runs.
+    @Published private(set) var shortcutResult: GlobalShortcut.Result?
+    /// W-2: registers the combination (nil removes the shortcut). Set by the delegate for the live instance only.
+    var applyShortcut: ((ShortcutCombo?) -> GlobalShortcut.Result?)?
+
+    func setShortcutComboFromUser(_ c: ShortcutCombo) {
+        guard c.problem == nil else { return }
+        shortcutCombo = c
+        let d = UserDefaults.standard
+        d.set(Int(c.keyCode), forKey: "shortcutKeyCode")
+        d.set(c.modifiers.rawValue, forKey: "shortcutModifiers")
+        d.set(c.keyLabel, forKey: "shortcutKeyLabel")
+        refreshShortcut()
+    }
+
+    /// W-2: (re)registers the saved combination when the shortcut is on, or removes it.
+    func refreshShortcut() {
+        shortcutResult = applyShortcut?(waitSettings.shortcutOn ? shortcutCombo : nil)
+    }
+
+    /// W-2: while Settings records a new combination, the old one must not fire.
+    func pauseShortcut() { _ = applyShortcut?(nil) }
 
     /// W-2: opens the oldest waiting session that has a desktop link; else opens the list.
     func jumpToOldestWait() {
@@ -117,6 +142,7 @@ final class AppModel: ObservableObject {
         setShowDoneFromMenu(false)
         setShowOutsideDesktopFromMenu(false)
         setWaitSettingsFromUser(.defaults)
+        setShortcutComboFromUser(.defaults)
     }
 
     /// U8: the capture exclusion is lifted until this time (mono). Never saved: every start is excluded.

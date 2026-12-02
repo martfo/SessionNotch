@@ -15,7 +15,7 @@ named in comments come from the project's design documents, which are not part o
   bundle id. The first signed build can show a keychain dialog; only the user answers it. Never grant or reset TCC
   permissions from a script.
 - Waiting sessions (W-1 to W-3, `WaitWatch.swift`): an alert once per wait after a limit (sound by default; a
-  notification only when turned on, and it never holds a name), the global shortcut ⌃⌥⌘W (Carbon hot key, no
+  notification only when turned on, and it never holds a name), the global shortcut (default ⌃⌥⌘W, recorded in Settings; Carbon hot key, no
   permission) that opens the oldest waiting desktop session or else the list, and a waiting row's age counted from the
   start of its wait with a "long wait" colour past a limit. Only the live instance (no `--data-dir`, no `--sample`)
   alerts and registers the shortcut, so probe and test runs stay silent.

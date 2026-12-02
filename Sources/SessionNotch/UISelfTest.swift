@@ -49,7 +49,9 @@ enum UISelfTest {
         check("W-2 the shortcut target is the oldest waiting session",
               WaitWatch.jumpTarget(model.sessions)?.id == "local_00000000-0000-4000-8000-000000000003")
         check("W-1, W-2 a test run makes no sound and holds no shortcut",
-              !model.alertsEnabledForRun && delegate.shortcut?.isRegistered != true)
+              !model.alertsEnabledForRun && delegate.shortcut?.isRegistered != true && model.shortcutResult == nil)
+        check("W-2 the shortcut combination reads with its default", model.shortcutCombo.problem == nil,
+              model.shortcutCombo.displayText)
         model.setWaitSettingsForRun(.defaults)
         model.expanded = false
         let saved = UserDefaults.standard.object(forKey: "hideNames") as? Bool

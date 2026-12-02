@@ -113,11 +113,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         model.showList = { [weak self] in self?.panel.setExpanded(!(self?.model.expanded ?? false)) }
         shortcut = GlobalShortcut(action: { [weak self] in self?.model.jumpToOldestWait() })
-        model.shortcutChanged = { [weak self] on in
-            guard live, let sc = self?.shortcut else { return }
-            if on { sc.register() } else { sc.unregister() }
+        if live {
+            model.applyShortcut = { [weak self] combo in
+                guard let sc = self?.shortcut else { return nil }
+                guard let combo else { sc.unregister(); return nil }
+                return sc.register(combo)
+            }
         }
-        if live && model.waitSettings.shortcutOn { shortcut?.register() }
+        model.refreshShortcut()
         if options.has("--open-settings") { settingsWindow?.show() }
         if options.has("--ui-self-test") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in UISelfTest.run(delegate: self) }

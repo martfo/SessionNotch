@@ -106,3 +106,50 @@ import SessionNotchCore
         #expect(!odd.alertOn && odd.alertAfter == 180 && !odd.sound && odd.notification && odd.longWaitAfter == 900 && !odd.shortcutOn)
     }
 }
+
+/// W-2: the user's own shortcut combination (made-up key presses).
+@Suite struct ShortcutComboTests {
+    @Test func defaultIsControlOptionCommandW() {
+        let d = ShortcutCombo.defaults
+        #expect(d.displayText == "⌃⌥⌘W" && d.keyCode == 13 && d.problem == nil)
+        #expect(d.carbonModifiers == 0x100 | 0x800 | 0x1000)
+    }
+
+    @Test func displayUsesTheAppleOrder() {
+        let c = ShortcutCombo(keyCode: 40, modifiers: [.command, .shift, .control], keyLabel: "K")
+        #expect(c.displayText == "⌃⇧⌘K" && c.carbonModifiers == 0x100 | 0x200 | 0x1000)
+    }
+
+    @Test func aLetterNeedsControlOptionOrCommand() {
+        #expect(ShortcutCombo(keyCode: 13, modifiers: [], keyLabel: "W").problem == .needsModifier)
+        #expect(ShortcutCombo(keyCode: 13, modifiers: [.shift], keyLabel: "W").problem == .needsModifier)
+        #expect(ShortcutCombo(keyCode: 13, modifiers: [.option], keyLabel: "W").problem == nil)
+    }
+
+    @Test func functionKeysMayStandAlone() {
+        #expect(ShortcutCombo(keyCode: 96, modifiers: [], keyLabel: "F5").problem == nil)
+        #expect(ShortcutCombo.label(keyCode: 96, characters: "\u{F708}") == "F5")
+    }
+
+    @Test func reservedKeysAreRefused() {
+        for code: UInt32 in [53, 36, 48, 51, 117] {
+            #expect(ShortcutCombo(keyCode: code, modifiers: [.command, .option], keyLabel: "x").problem == .reserved)
+        }
+        #expect(ShortcutCombo.Problem.reserved.text.hasSuffix("Choose another key."))
+    }
+
+    @Test func labelsFromTheTypedCharacter() {
+        #expect(ShortcutCombo.label(keyCode: 13, characters: "w") == "W")
+        #expect(ShortcutCombo.label(keyCode: 49, characters: " ") == "Space")
+        #expect(ShortcutCombo.label(keyCode: 126, characters: nil) == "↑")
+        #expect(ShortcutCombo.label(keyCode: 200, characters: "") == "key 200")
+    }
+
+    @Test func readFallsBackToTheDefault() {
+        #expect(ShortcutCombo.read(keyCode: nil, modifiers: nil, keyLabel: nil) == .defaults)
+        #expect(ShortcutCombo.read(keyCode: 13, modifiers: 0, keyLabel: "W") == .defaults)        // no modifier
+        #expect(ShortcutCombo.read(keyCode: 999, modifiers: 8, keyLabel: "W") == .defaults)       // bad key code
+        let k = ShortcutCombo.read(keyCode: 40, modifiers: 1 | 8, keyLabel: "K")
+        #expect(k.displayText == "⌃⌘K")
+    }
+}

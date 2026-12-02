@@ -61,6 +61,53 @@ final class MenuDetectionMonitor: ObservableObject {
     func click() { MenuDetection.userClicked(); refresh() }
 }
 
+/// W-2: records a new shortcut from the next key press in the Settings window. A local event monitor sees only the
+/// keys pressed while this window is active, and only while the user records. It needs no permission.
+@MainActor
+final class ShortcutRecorder: ObservableObject {
+    @Published private(set) var recording = false
+    @Published private(set) var problem: String?
+    weak var model: AppModel?
+    private var monitor: Any?
+
+    func start() {
+        guard !recording else { return }
+        problem = nil
+        recording = true
+        model?.pauseShortcut()   // the old combination must not fire while the user presses it
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            MainActor.assumeIsolated { self.take(event) }
+            return nil
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if recording { recording = false; model?.refreshShortcut() }
+    }
+
+    private func take(_ event: NSEvent) {
+        if event.keyCode == 53 { problem = nil; stop(); return }   // Esc cancels
+        let f = event.modifierFlags
+        var m: ShortcutCombo.Modifiers = []
+        if f.contains(.control) { m.insert(.control) }
+        if f.contains(.option) { m.insert(.option) }
+        if f.contains(.shift) { m.insert(.shift) }
+        if f.contains(.command) { m.insert(.command) }
+        let code = UInt32(event.keyCode)
+        let combo = ShortcutCombo(keyCode: code, modifiers: m,
+                                  keyLabel: ShortcutCombo.label(keyCode: code, characters: event.charactersIgnoringModifiers))
+        if let p = combo.problem { problem = p.text; return }   // keep recording
+        problem = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
+        model?.setShortcutComboFromUser(combo)
+    }
+}
+
 /// The display choices: nil = the display with the menu bar (S-12).
 struct DisplayChoice: Hashable, Identifiable {
     let id: UInt32?
@@ -79,7 +126,18 @@ struct DisplayChoice: Hashable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var menuDetection: MenuDetectionMonitor
+    @StateObject private var recorder = ShortcutRecorder()
     let close: () -> Void
+
+    /// W-2: the registration result, as one line. Nil when the shortcut works or is off.
+    private var shortcutNote: String? {
+        guard model.waitSettings.shortcutOn, !recorder.recording else { return nil }
+        switch model.shortcutResult {
+        case .inUse: return "Another app uses \(model.shortcutCombo.displayText). Choose another shortcut."
+        case .failed: return "macOS did not accept \(model.shortcutCombo.displayText). Choose another shortcut."
+        case .registered, .none: return nil
+        }
+    }
 
     private var position: Binding<PanelPosition> {
         Binding(get: { model.panelSettings.position },
@@ -165,9 +223,28 @@ struct SettingsView: View {
                     ForEach(WaitSettings.longWaitChoices, id: \.self) { Text(verbatim: "\($0) min").tag($0) }
                 }
                 .accessibilityLabel("Show the long wait colour after this many minutes")
-                Toggle("Shortcut \(WaitSettings.shortcutText) opens the oldest waiting session", isOn: wait(\.shortcutOn))
-                    .accessibilityLabel("Keyboard shortcut control option command W opens the oldest waiting session")
-                Text(verbatim: "If no waiting session can be opened, the shortcut opens the list.")
+                Toggle("A shortcut opens the oldest waiting session", isOn: wait(\.shortcutOn))
+                    .accessibilityLabel("A keyboard shortcut opens the oldest waiting session")
+                HStack {
+                    Text(verbatim: "Shortcut")
+                    Spacer()
+                    Text(verbatim: recorder.recording ? "Press the new keys…" : model.shortcutCombo.displayText)
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(recorder.recording ? Color.accentColor : Color.primary)
+                        .accessibilityLabel(recorder.recording ? "Recording a new shortcut" : "Shortcut " + model.shortcutCombo.displayText)
+                    Button(recorder.recording ? "Cancel" : "Change…") {
+                        if recorder.recording { recorder.stop() } else { recorder.start() }
+                    }
+                    .accessibilityLabel(recorder.recording ? "Cancel the recording" : "Change the shortcut")
+                    Button("Default") { model.setShortcutComboFromUser(.defaults) }
+                        .disabled(model.shortcutCombo == .defaults || recorder.recording)
+                        .accessibilityLabel("Use the default shortcut " + ShortcutCombo.defaults.displayText)
+                }
+                .disabled(!model.waitSettings.shortcutOn)
+                if let note = recorder.problem ?? shortcutNote {
+                    Text(verbatim: note).font(.caption).foregroundStyle(Color.orange)
+                }
+                Text(verbatim: "Click Change…, then press the keys, for example ⌃⌥⌘W. Esc cancels. If no waiting session can be opened, the shortcut opens the list.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("List") {
@@ -210,6 +287,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { recorder.model = model }
+        .onDisappear { recorder.stop() }
         .frame(minWidth: 480, minHeight: 560)
     }
 }

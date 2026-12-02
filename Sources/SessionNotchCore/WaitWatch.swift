@@ -24,8 +24,6 @@ public struct WaitSettings: Equatable, Sendable {
     /// The choices offered in Settings (minutes).
     public static let alertChoices: [Int] = [1, 3, 5, 10]
     public static let longWaitChoices: [Int] = [5, 10, 15, 30]
-    /// W-2: the shortcut, as the Settings window shows it.
-    public static let shortcutText = "⌃⌥⌘W"
 
     /// Reads saved values with fallbacks: a missing or unknown value gives the default.
     public static func read(alertOn: Bool?, alertAfterMin: Int?, sound: Bool?, notification: Bool?,
@@ -97,5 +95,94 @@ public enum WaitWatch {
     public static func jumpTarget(_ visible: [Session]) -> Session? {
         visible.filter { $0.state == .waits && $0.hasDesktopID }
             .min { ($0.waitSinceMono ?? $0.stateSinceMono, $0.id) < ($1.waitSinceMono ?? $1.stateSinceMono, $1.id) }
+    }
+}
+
+/// W-2: the key combination of the global shortcut. The user records it in Settings; it is saved only by that action.
+public struct ShortcutCombo: Equatable, Sendable {
+    public struct Modifiers: OptionSet, Equatable, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let control = Modifiers(rawValue: 1)
+        public static let option = Modifiers(rawValue: 2)
+        public static let shift = Modifiers(rawValue: 4)
+        public static let command = Modifiers(rawValue: 8)
+    }
+
+    /// The virtual key code (as `kVK_…` and `NSEvent.keyCode`).
+    public var keyCode: UInt32
+    public var modifiers: Modifiers
+    /// The key as the user sees it, for example "W" or "F5".
+    public var keyLabel: String
+
+    public init(keyCode: UInt32, modifiers: Modifiers, keyLabel: String) {
+        self.keyCode = keyCode; self.modifiers = modifiers; self.keyLabel = keyLabel
+    }
+
+    /// ⌃⌥⌘W (kVK_ANSI_W = 13).
+    public static let defaults = ShortcutCombo(keyCode: 13, modifiers: [.control, .option, .command], keyLabel: "W")
+
+    /// Key codes of the function keys F1 to F20: these may stand alone or with Shift only.
+    public static let functionKeys: Set<UInt32> = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111,
+                                                   105, 107, 113, 106, 64, 79, 80, 90]
+    /// Keys never accepted: Escape (cancels the recording), Return, Tab, Space alone, Delete.
+    public static let reservedKeys: Set<UInt32> = [53, 36, 48, 51, 117]
+
+    public enum Problem: Equatable, Sendable {
+        case needsModifier, reserved
+        public var text: String {
+            switch self {
+            case .needsModifier: return "Use at least one of ⌃, ⌥ or ⌘ with this key."
+            case .reserved: return "This key cannot be a shortcut. Choose another key."
+            }
+        }
+    }
+
+    /// Nil when the combination may be a global shortcut.
+    public var problem: Problem? {
+        if ShortcutCombo.reservedKeys.contains(keyCode) { return .reserved }
+        if ShortcutCombo.functionKeys.contains(keyCode) { return nil }
+        if modifiers.isDisjoint(with: [.control, .option, .command]) { return .needsModifier }
+        return nil
+    }
+
+    /// The text in the Apple order: ⌃⌥⇧⌘ then the key.
+    public var displayText: String {
+        var s = ""
+        if modifiers.contains(.control) { s += "⌃" }
+        if modifiers.contains(.option) { s += "⌥" }
+        if modifiers.contains(.shift) { s += "⇧" }
+        if modifiers.contains(.command) { s += "⌘" }
+        return s + keyLabel
+    }
+
+    /// The Carbon modifier mask for RegisterEventHotKey (cmdKey 0x100, shiftKey 0x200, optionKey 0x800, controlKey 0x1000).
+    public var carbonModifiers: UInt32 {
+        var m: UInt32 = 0
+        if modifiers.contains(.command) { m |= 0x100 }
+        if modifiers.contains(.shift) { m |= 0x200 }
+        if modifiers.contains(.option) { m |= 0x800 }
+        if modifiers.contains(.control) { m |= 0x1000 }
+        return m
+    }
+
+    /// The label for a recorded key: the function key name, else the typed character in upper case.
+    public static func label(keyCode: UInt32, characters: String?) -> String {
+        let names: [UInt32: String] = [122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7",
+                                       100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12", 105: "F13",
+                                       107: "F14", 113: "F15", 106: "F16", 64: "F17", 79: "F18", 80: "F19",
+                                       90: "F20", 49: "Space", 123: "←", 124: "→", 125: "↓", 126: "↑"]
+        if let n = names[keyCode] { return n }
+        let c = (characters ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return c.isEmpty ? "key \(keyCode)" : String(c.prefix(3))
+    }
+
+    /// Reads saved values with a fallback to the default when any part is missing or not allowed.
+    public static func read(keyCode: Int?, modifiers: Int?, keyLabel: String?) -> ShortcutCombo {
+        guard let k = keyCode, k >= 0, k < 256, let m = modifiers, let l = keyLabel, !l.isEmpty, l.count <= 8 else {
+            return .defaults
+        }
+        let c = ShortcutCombo(keyCode: UInt32(k), modifiers: Modifiers(rawValue: m & 15), keyLabel: l)
+        return c.problem == nil ? c : .defaults
     }
 }
