@@ -37,6 +37,20 @@ enum UISelfTest {
         check("U9 the sample question row shows 'question for you'",
               model.sessions.contains { model.text(for: $0).state == "question for you" })
         model.setFilterForRun(defaultFilter)
+        // W-3: the sample row that has waited about 10 min shows the long-wait flag at a 5 min limit; the 95 s and 200 s rows do not.
+        model.setWaitSettingsForRun(WaitSettings(longWaitAfter: 300))
+        let waiting = model.sessions.filter { $0.state == .waits && $0.asOf == nil }
+        let longRows = waiting.filter { model.text(for: $0).longWait }
+        check("W-3 long wait: only the row that waited about 10 min has the long-wait colour (limit 5 min)",
+              longRows.map(\.id) == ["local_00000000-0000-4000-8000-000000000003"], "\(longRows.map(\.id))")
+        check("W-3 a waiting row's age is its waiting time",
+              waiting.contains { $0.id.hasSuffix("0001") && model.text(for: $0).age == "1 min" })
+        // W-2: the shortcut target is the oldest wait; a test run neither registers the shortcut nor alerts.
+        check("W-2 the shortcut target is the oldest waiting session",
+              WaitWatch.jumpTarget(model.sessions)?.id == "local_00000000-0000-4000-8000-000000000003")
+        check("W-1, W-2 a test run makes no sound and holds no shortcut",
+              !model.alertsEnabledForRun && delegate.shortcut?.isRegistered != true)
+        model.setWaitSettingsForRun(.defaults)
         model.expanded = false
         let saved = UserDefaults.standard.object(forKey: "hideNames") as? Bool
         model.hideNames = true

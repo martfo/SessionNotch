@@ -7,6 +7,8 @@ enum Palette {
     static let works = Color(red: 0.35, green: 0.65, blue: 1.0)
     static let done = Color(white: 0.6)
     static let unknown = Color(white: 0.45)
+    /// W-3: a row that has waited longer than the user's limit.
+    static let longWait = Color(red: 1.0, green: 0.36, blue: 0.32)
     static func color(_ s: SessionState) -> Color {
         switch s {
         case .waits: return alert
@@ -202,7 +204,7 @@ private struct Row: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Circle().fill(Palette.color(session.state)).frame(width: 9, height: 9)
+            Circle().fill(text.longWait ? Palette.longWait : Palette.color(session.state)).frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 2) {
                 // Text(verbatim:) never parses Markdown or links (AC1.4-5).
                 if let p = text.primary { Text(verbatim: p).font(.system(size: 12.5, weight: .medium)).lineLimit(1) }
@@ -213,8 +215,12 @@ private struct Row: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(verbatim: text.state).font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(text.state == "could not open" ? Color.red : Palette.color(session.state))
-                Text(verbatim: text.age).font(.system(size: 10.5)).foregroundStyle(Color.white.opacity(0.5)).monospacedDigit()
+                    .foregroundStyle(text.state == "could not open" ? Color.red
+                                     : text.longWait ? Palette.longWait : Palette.color(session.state))
+                // W-3: a waiting row's age is its waiting time; past the limit it takes the long-wait colour.
+                Text(verbatim: text.age).font(.system(size: 10.5, weight: text.longWait ? .semibold : .regular))
+                    .foregroundStyle(text.longWait ? Palette.longWait : Color.white.opacity(0.5)).monospacedDigit()
+                    .accessibilityLabel(text.longWait ? "long wait, " + text.age : text.age)
             }
             Button(action: onHide) {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(Color.white.opacity(0.45))

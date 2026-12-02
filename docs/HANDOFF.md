@@ -14,6 +14,11 @@ named in comments come from the project's design documents, which are not part o
   requirement `identifier "io.github.martfo.sessionnotch" and certificate root = H"…"` across rebuilds. Keep the
   bundle id. The first signed build can show a keychain dialog; only the user answers it. Never grant or reset TCC
   permissions from a script.
+- Waiting sessions (W-1 to W-3, `WaitWatch.swift`): an alert once per wait after a limit (sound by default; a
+  notification only when turned on, and it never holds a name), the global shortcut ⌃⌥⌘W (Carbon hot key, no
+  permission) that opens the oldest waiting desktop session or else the list, and a waiting row's age counted from the
+  start of its wait with a "long wait" colour past a limit. Only the live instance (no `--data-dir`, no `--sample`)
+  alerts and registers the shortcut, so probe and test runs stay silent.
 - `swift test` runs zero tests with the Command Line Tools; the tests are the executable target `SessionNotchTests`
   (see Package.swift). `./test.sh` also builds the debug and release hook clients, because tests run them.
 - `scratch/` (gitignored) holds a local hook test folder for `claude -p` runs; its `.claude/settings.json` is a copy

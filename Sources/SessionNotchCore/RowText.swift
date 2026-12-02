@@ -9,9 +9,17 @@ public struct RowText: Equatable, Sendable {
     public var secondary: String?
     public var state: String
     public var age: String
+    /// W-3: the row has waited longer than the user's limit; the view gives it the "long wait" colour.
+    public var longWait: Bool = false
 
     public static func make(_ s: Session, now: Now, hideNames: Bool = false,
-                            timeZone: TimeZone = .current) -> RowText {
+                            timeZone: TimeZone = .current, longWaitAfter: TimeInterval? = nil) -> RowText {
+        var t = makeBase(s, now: now, hideNames: hideNames, timeZone: timeZone)
+        if let limit = longWaitAfter { t.longWait = WaitWatch.isLongWait(s, now: now, after: limit) }
+        return t
+    }
+
+    static func makeBase(_ s: Session, now: Now, hideNames: Bool, timeZone: TimeZone) -> RowText {
         let state: String
         switch s.state {
         case .waits: state = s.questionWaiting == true ? "question for you" : "waits for you"
@@ -24,6 +32,9 @@ public struct RowText: Equatable, Sendable {
         let age: String
         if s.state == .unknown {
             age = "since " + hhmm(s.asOf ?? s.lastEventWall, timeZone)
+        } else if let waited = WaitWatch.waited(s, now: now) {
+            // W-3: a waiting row shows how long it has waited, from the start of the wait.
+            age = ageText(waited)
         } else {
             age = s.asOf.map { "as of " + hhmm($0, timeZone) } ?? ageText(now.mono - s.lastEventMono)
         }

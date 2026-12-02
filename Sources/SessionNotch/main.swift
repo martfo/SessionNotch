@@ -45,6 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem!
     let dataDir: URL
     var instanceLock: InstanceLock?
+    /// W-2: the global shortcut (live instance only).
+    var shortcut: GlobalShortcut?
 
     override init() {
         if let d = options.values["--data-dir"] {
@@ -72,6 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let a = options.values["--align"].flatMap(PanelAlignment.init(rawValue:)) { s.alignment = a }
             model.setPanelSettingsForRun(s)
         }
+        // W-1, W-2: only the live instance (default data folder, real sessions) alerts and owns the shortcut.
+        let live = options.values["--data-dir"] == nil && !options.has("--sample") && !options.has("--ui-self-test")
+        model.alertsEnabledForRun = live
+        model.alerter = WaitAlerter()
         if options.has("--sample") {
             model.loadSample()
             model.serverStatus = "sample data (no socket)"
@@ -105,6 +111,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let menu = self?.statusItem.menu else { return }
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }
+        model.showList = { [weak self] in self?.panel.setExpanded(!(self?.model.expanded ?? false)) }
+        shortcut = GlobalShortcut(action: { [weak self] in self?.model.jumpToOldestWait() })
+        model.shortcutChanged = { [weak self] on in
+            guard live, let sc = self?.shortcut else { return }
+            if on { sc.register() } else { sc.unregister() }
+        }
+        if live && model.waitSettings.shortcutOn { shortcut?.register() }
         if options.has("--open-settings") { settingsWindow?.show() }
         if options.has("--ui-self-test") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in UISelfTest.run(delegate: self) }

@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 import SessionNotchCore
 
-/// S-2: one native Settings window. Sections in this order: Position, List, Privacy, Hooks, Sources, About.
+/// S-2: one native Settings window. Sections in this order: Position, Waiting sessions, List, Privacy, Hooks, Sources,
+/// About.
 /// S-9: the only window of the app that takes the keyboard. S-6: it never runs the installer.
 @MainActor
 final class SettingsWindowController {
@@ -97,6 +98,15 @@ struct SettingsView: View {
                 set: { var s = model.panelSettings; s.displayID = $0; model.setPanelSettingsFromUser(s) })
     }
 
+    private func wait(_ kp: WritableKeyPath<WaitSettings, Bool>) -> Binding<Bool> {
+        Binding(get: { model.waitSettings[keyPath: kp] },
+                set: { var w = model.waitSettings; w[keyPath: kp] = $0; model.setWaitSettingsFromUser(w) })
+    }
+    private func waitMinutes(_ kp: WritableKeyPath<WaitSettings, TimeInterval>) -> Binding<Int> {
+        Binding(get: { Int(model.waitSettings[keyPath: kp] / 60) },
+                set: { var w = model.waitSettings; w[keyPath: kp] = TimeInterval($0 * 60); model.setWaitSettingsFromUser(w) })
+    }
+
     var body: some View {
         Form {
             Section("Position") {
@@ -135,6 +145,31 @@ struct SettingsView: View {
                 Text(verbatim: "Menu detection reads only where the front app's menus sit, never their names. Without it, a long menu can sit under the pill.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Waiting sessions") {
+                Toggle("Alert when a session waits longer than the limit", isOn: wait(\.alertOn))
+                    .accessibilityLabel("Alert when a session waits too long")
+                Picker("Alert after", selection: waitMinutes(\.alertAfter)) {
+                    ForEach(WaitSettings.alertChoices, id: \.self) { Text(verbatim: "\($0) min").tag($0) }
+                }
+                .disabled(!model.waitSettings.alertOn)
+                .accessibilityLabel("Alert after this many minutes")
+                Toggle("Play a sound", isOn: wait(\.sound))
+                    .disabled(!model.waitSettings.alertOn)
+                    .accessibilityLabel("Play a sound with the alert")
+                Toggle("Show a macOS notification", isOn: wait(\.notification))
+                    .disabled(!model.waitSettings.alertOn)
+                    .accessibilityLabel("Show a macOS notification with the alert")
+                Text(verbatim: "The notification never shows a session name. macOS asks once for permission when you turn it on.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Picker("Long wait colour after", selection: waitMinutes(\.longWaitAfter)) {
+                    ForEach(WaitSettings.longWaitChoices, id: \.self) { Text(verbatim: "\($0) min").tag($0) }
+                }
+                .accessibilityLabel("Show the long wait colour after this many minutes")
+                Toggle("Shortcut \(WaitSettings.shortcutText) opens the oldest waiting session", isOn: wait(\.shortcutOn))
+                    .accessibilityLabel("Keyboard shortcut control option command W opens the oldest waiting session")
+                Text(verbatim: "If no waiting session can be opened, the shortcut opens the list.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("List") {
                 Toggle("Show done sessions", isOn: Binding(get: { model.filter.showDone },
                                                           set: { model.setShowDoneFromMenu($0) }))
@@ -167,7 +202,7 @@ struct SettingsView: View {
             }
             HStack {
                 Button("Reset to defaults") { model.resetToDefaults() }
-                    .accessibilityLabel("Reset position, display and list switches to their defaults")
+                    .accessibilityLabel("Reset position, display, waiting session and list settings to their defaults")
                 Spacer()
                 Button("Close") { close() }
                     .keyboardShortcut(.cancelAction)

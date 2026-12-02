@@ -18,7 +18,7 @@ final class AppModel: ObservableObject {
     static let pulseGap: TimeInterval = 2
     private var lastPulseMono: TimeInterval = -.infinity
     @Published var expanded = false {
-        didSet { if expanded != oldValue { if expanded { publishRows() }; updateAgeTimer() } }
+        didSet { if expanded != oldValue { if expanded { publishRows() }; updateAgeTimer(); scheduleDeadline() } }
     }
     /// Only the menu item saves this setting (`setHideNamesFromMenu`). `--hide-names` and the UI self-test change it
     /// for this run only, so a screenshot run never changes the user's setting.
@@ -32,6 +32,69 @@ final class AppModel: ObservableObject {
         position: UserDefaults.standard.string(forKey: "position"),
         alignment: UserDefaults.standard.string(forKey: "alignment"),
         displayID: UserDefaults.standard.object(forKey: "displayID") as? Int)
+    /// W-1 to W-3: alerts, the long-wait colour and the shortcut. Saved only by the user's own action.
+    @Published private(set) var waitSettings = WaitSettings.read(
+        alertOn: UserDefaults.standard.object(forKey: "alertOn") as? Bool,
+        alertAfterMin: UserDefaults.standard.object(forKey: "alertAfterMin") as? Int,
+        sound: UserDefaults.standard.object(forKey: "alertSound") as? Bool,
+        notification: UserDefaults.standard.object(forKey: "alertNotification") as? Bool,
+        longWaitAfterMin: UserDefaults.standard.object(forKey: "longWaitAfterMin") as? Int,
+        shortcutOn: UserDefaults.standard.object(forKey: "shortcutOn") as? Bool)
+    /// W-1: plays the sound and posts the notification. Set by the app delegate; nil in the core tests.
+    var alerter: WaitAlerter?
+    /// W-1: the wait start already alerted, per row key, so each wait alerts once.
+    private var alerted: [String: TimeInterval] = [:]
+    /// W-1: false in sample, self-test and probe runs, so they never make a sound.
+    var alertsEnabledForRun = true
+    /// W-2: called when the shortcut finds no waiting session to open (the delegate opens the list).
+    var showList: (() -> Void)?
+
+    func setWaitSettingsFromUser(_ w: WaitSettings) {
+        let old = waitSettings
+        waitSettings = w
+        let d = UserDefaults.standard
+        d.set(w.alertOn, forKey: "alertOn")
+        d.set(Int(w.alertAfter / 60), forKey: "alertAfterMin")
+        d.set(w.sound, forKey: "alertSound")
+        d.set(w.notification, forKey: "alertNotification")
+        d.set(Int(w.longWaitAfter / 60), forKey: "longWaitAfterMin")
+        d.set(w.shortcutOn, forKey: "shortcutOn")
+        if w.notification && !old.notification { alerter?.requestNotificationPermission() }
+        if w.shortcutOn != old.shortcutOn { shortcutChanged?(w.shortcutOn) }
+        displayNow = .system()
+        scheduleDeadline()
+    }
+
+    /// For the UI self-test: changes the wait settings for this run only (never saved).
+    func setWaitSettingsForRun(_ w: WaitSettings) { waitSettings = w; scheduleDeadline() }
+    /// W-2: the delegate registers or removes the global shortcut.
+    var shortcutChanged: ((Bool) -> Void)?
+
+    /// W-2: opens the oldest waiting session that has a desktop link; else opens the list.
+    func jumpToOldestWait() {
+        if let s = WaitWatch.jumpTarget(store.visible(now: .system(), filter: filter)) { open(s) }
+        else { showList?() }
+    }
+
+    /// W-1: alerts once per wait for each visible row past the limit. Several rows due at once give one alert.
+    private func checkAlerts(now: Now) {
+        let rows = store.visible(now: now, filter: filter)
+        let waiting = Set(rows.compactMap { WaitWatch.waitStart($0) != nil ? $0.id : nil })
+        alerted = alerted.filter { waiting.contains($0.key) }
+        let w = waitSettings
+        guard w.alertOn else { return }
+        let due = WaitWatch.due(rows, now: now, after: w.alertAfter, alerted: alerted)
+        guard !due.isEmpty else { return }
+        for s in due { alerted[s.id] = WaitWatch.waitStart(s) }
+        guard alertsEnabledForRun else { return }
+        let longest = rows.compactMap { WaitWatch.waited($0, now: now) }.max() ?? w.alertAfter
+        let text = WaitWatch.alertText(count: waiting.count, longest: longest)
+        alerter?.alert(sound: w.sound, notification: w.notification, title: text.title, body: text.body)
+    }
+
+    /// For the UI self-test: the number of rows already alerted.
+    var alertedCount: Int { alerted.count }
+
     /// S-7: the panel's "⋯" button shows the same menu as the menu bar item. Set by the app delegate.
     var showMenu: (() -> Void)?
     /// Opens the Settings window. Set by the app delegate.
@@ -53,6 +116,7 @@ final class AppModel: ObservableObject {
         setPanelSettingsFromUser(.defaults)
         setShowDoneFromMenu(false)
         setShowOutsideDesktopFromMenu(false)
+        setWaitSettingsFromUser(.defaults)
     }
 
     /// U8: the capture exclusion is lifted until this time (mono). Never saved: every start is excluded.
@@ -150,7 +214,12 @@ final class AppModel: ObservableObject {
         deadlineTimer?.invalidate()
         deadlineTimer = nil
         let now = Now.system()
-        let ds = [store.nextDeadline(), store.nextVisibilityChange(now: now, filter: filter)].compactMap { $0 }
+        checkAlerts(now: now)
+        let rows = store.visible(now: now, filter: filter)
+        let w = waitSettings
+        let ds = [store.nextDeadline(), store.nextVisibilityChange(now: now, filter: filter),
+                  w.alertOn ? WaitWatch.nextDue(rows, after: w.alertAfter, alerted: alerted) : nil,
+                  expanded ? WaitWatch.nextLongWait(rows, now: now, after: w.longWaitAfter) : nil].compactMap { $0 }
         guard let d = ds.min() else { return }
         let delay = max(0.05, d - ProcessInfo.processInfo.systemUptime)
         deadlineTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
@@ -158,6 +227,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 let changed = self.store.tick(now: .system())
                 self.publish(save: changed)
+                if self.expanded { self.displayNow = .system() }
                 self.scheduleDeadline()
             }
         }
@@ -232,13 +302,16 @@ final class AppModel: ObservableObject {
     // MARK: Row text and the age clock
 
     func text(for s: Session) -> RowText {
-        var t = RowText.make(s, now: displayNow, hideNames: hideNames)
+        var t = RowText.make(s, now: displayNow, hideNames: hideNames, longWaitAfter: waitSettings.longWaitAfter)
         if couldNotOpen.contains(s.id) { t.state = "could not open" }
         return t
     }
 
     private func ageStrings(_ now: Now) -> [String] {
-        sessions.map { RowText.make($0, now: now, hideNames: hideNames).age + RowText.make($0, now: now).state }
+        sessions.map {
+            let t = RowText.make($0, now: now, hideNames: hideNames, longWaitAfter: waitSettings.longWaitAfter)
+            return t.age + t.state + (t.longWait ? "!" : "")
+        }
     }
 
     /// Runs only while the list is open. It moves `displayNow` only when a row's age string would change.
