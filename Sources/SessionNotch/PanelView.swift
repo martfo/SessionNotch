@@ -9,6 +9,8 @@ enum Palette {
     static let unknown = Color(white: 0.45)
     /// W-3: a row that has waited longer than the user's limit.
     static let longWait = Color(red: 1.0, green: 0.36, blue: 0.32)
+    /// W-4-3: a wait the user visited: a quiet colour.
+    static let seen = Color(red: 0.72, green: 0.62, blue: 0.48)
     static func color(_ s: SessionState) -> Color {
         switch s {
         case .waits: return alert
@@ -66,11 +68,21 @@ struct PanelView: View {
                     .foregroundStyle(Palette.alert)
                     .accessibilityLabel("\(model.waitsCount) sessions wait for you")
             }
+            seenCount(12)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { onToggle() }
+    }
+
+    /// W-4-3: the visited waits, after the unseen ones, in the quiet colour. Nothing when there are none.
+    @ViewBuilder private func seenCount(_ size: CGFloat) -> some View {
+        if model.seenWaitsCount > 0 {
+            Text(verbatim: "\(model.seenWaitsCount)").font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(Palette.seen)
+                .accessibilityLabel("\(model.seenWaitsCount) seen sessions wait")
+        }
     }
 
     /// S-24: a compact pill inside the menu bar.
@@ -84,6 +96,7 @@ struct PanelView: View {
                     .foregroundStyle(Palette.alert)
                     .accessibilityLabel("\(model.waitsCount) sessions wait for you")
             }
+            seenCount(11)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -115,6 +128,7 @@ struct PanelView: View {
                 .foregroundStyle(Palette.alert)
                 .accessibilityLabel("\(model.waitsCount) sessions wait for you")
             }
+            seenCount(11)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12)
@@ -147,6 +161,9 @@ struct PanelView: View {
             Spacer()
             if model.waitsCount > 0 {
                 Text(verbatim: "\(model.waitsCount) wait").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.alert)
+            }
+            if model.seenWaitsCount > 0 {
+                Text(verbatim: "\(model.seenWaitsCount) seen").font(.system(size: 11)).foregroundStyle(Palette.seen)
             }
             // U5: "done" is counted only while done rows are shown.
             Text(verbatim: "\(model.worksCount) work" + (model.unknownCount > 0 ? " · \(model.unknownCount) unknown" : "")
@@ -204,7 +221,8 @@ private struct Row: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Circle().fill(text.longWait ? Palette.longWait : Palette.color(session.state)).frame(width: 9, height: 9)
+            Circle().fill(text.seen ? Palette.seen : text.longWait ? Palette.longWait : Palette.color(session.state))
+                .frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 2) {
                 // Text(verbatim:) never parses Markdown or links (AC1.4-5).
                 if let p = text.primary { Text(verbatim: p).font(.system(size: 12.5, weight: .medium)).lineLimit(1) }
@@ -215,7 +233,7 @@ private struct Row: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(verbatim: text.state).font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(text.state == "could not open" ? Color.red
+                    .foregroundStyle(text.state == "could not open" ? Color.red : text.seen ? Palette.seen
                                      : text.longWait ? Palette.longWait : Palette.color(session.state))
                 // W-3: a waiting row's age is its waiting time; past the limit it takes the long-wait colour.
                 Text(verbatim: text.age).font(.system(size: 10.5, weight: text.longWait ? .semibold : .regular))

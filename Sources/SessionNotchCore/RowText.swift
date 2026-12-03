@@ -11,10 +11,19 @@ public struct RowText: Equatable, Sendable {
     public var age: String
     /// W-3: the row has waited longer than the user's limit; the view gives it the "long wait" colour.
     public var longWait: Bool = false
+    /// W-4-3: the user visited this wait; the view shows it in a quiet colour.
+    public var seen: Bool = false
 
     public static func make(_ s: Session, now: Now, hideNames: Bool = false,
-                            timeZone: TimeZone = .current, longWaitAfter: TimeInterval? = nil) -> RowText {
+                            timeZone: TimeZone = .current, longWaitAfter: TimeInterval? = nil,
+                            seen: Bool = false) -> RowText {
         var t = makeBase(s, now: now, hideNames: hideNames, timeZone: timeZone)
+        if seen && s.state == .waits {
+            // W-4-3: "waits · seen", with no long-wait colour, whatever the kind of wait (W-4-7).
+            t.state = "waits · seen"
+            t.seen = true
+            return t
+        }
         if let limit = longWaitAfter { t.longWait = WaitWatch.isLongWait(s, now: now, after: limit) }
         return t
     }

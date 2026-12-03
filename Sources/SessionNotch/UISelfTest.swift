@@ -60,7 +60,17 @@ enum UISelfTest {
               !model.alertsEnabledForRun && delegate.shortcut?.isRegistered != true && model.shortcutResult == nil)
         check("W-2 the shortcut combination reads with its default", model.shortcutCombo.problem == nil,
               model.shortcutCombo.displayText)
+        // W-4: the sample marks row 0001 as visited. It shows "waits · seen" and leaves the wait count; the next press
+        // opens the oldest unseen wait.
         model.setWaitSettingsForRun(.defaults)
+        let seenRow = model.sessions.first { $0.id.hasSuffix("0001") }
+        check("W-4-3 the visited row shows 'waits · seen', quiet, not long, and leaves the wait count",
+              seenRow.map { model.text(for: $0).state == "waits · seen" && model.text(for: $0).seen
+                  && !model.text(for: $0).longWait } == true && model.seenWaitsCount == 1,
+              "\(model.waitsCount) unseen, \(model.seenWaitsCount) seen")
+        check("W-4-1 the next press opens the oldest unseen wait",
+              ShortcutCycle.next(model.sessions, seen: model.seen, after: model.cyclePosition)?.id
+                  == "local_00000000-0000-4000-8000-000000000003")
         model.expanded = false
         let saved = UserDefaults.standard.object(forKey: "hideNames") as? Bool
         model.hideNames = true

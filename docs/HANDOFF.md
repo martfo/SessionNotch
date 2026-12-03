@@ -19,6 +19,12 @@ named in comments come from the project's design documents, which are not part o
   permission) that opens the oldest waiting desktop session or else the list, and a waiting row's age counted from the
   start of its wait with a "long wait" colour past a limit. Only the live instance (no `--data-dir`, no `--sample`)
   alerts and registers the shortcut, so probe and test runs stay silent.
+- Seen and cycle (W-4, `SeenMarks` and `ShortcutCycle` in `WaitWatch.swift`): opening a session through the shortcut
+  or a row click marks its present wait as "seen" (in memory only, keyed by the wait start; never in the snapshot or on
+  the wire). A seen row shows "waits · seen" in a quiet colour, gives no alert and no long-wait colour, and counts apart
+  from the unseen waits. A press opens the oldest unseen wait; with none left, the next row with a link in the list
+  order, wrapping to the top. The mark ends with the wait (and at once on UserPromptSubmit, Stop, StopFailure,
+  SessionEnd). The app marks when it sends the link; it cannot see whether the desktop app shows the session.
 - Possible question (D21, U10): on Stop only, the hook program reads `last_assistant_message` in memory and sends one
   boolean, `text_question`: the last character that is not white space or closing markup is `?` or `？`. The wire,
   snapshot (`possibleQuestion`), logs and evidence hold only the boolean. The row shows "possible question" and waits

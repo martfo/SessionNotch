@@ -23,7 +23,8 @@ public struct ListFilter: Equatable, Sendable {
 
 /// The counts of the visible rows, for the pill, the header and the menu.
 public struct ListCounts: Equatable, Sendable {
-    public var waits = 0, works = 0, unknown = 0, done = 0
+    /// `waits` counts the unseen waits only; `seenWaits` the waits the user visited (W-4-3).
+    public var waits = 0, works = 0, unknown = 0, done = 0, seenWaits = 0
     public init() {}
 }
 
@@ -33,11 +34,11 @@ extension SessionStore {
         sorted.filter { filter.shows($0, now: now) }
     }
 
-    public func counts(now: Now, filter: ListFilter) -> ListCounts {
+    public func counts(now: Now, filter: ListFilter, seen: SeenMarks = SeenMarks()) -> ListCounts {
         var c = ListCounts()
         for s in sessions.values where filter.shows(s, now: now) {
             switch s.state {
-            case .waits: c.waits += 1
+            case .waits: if seen.isSeen(s) { c.seenWaits += 1 } else { c.waits += 1 }
             case .works: c.works += 1
             case .unknown: c.unknown += 1
             case .done: c.done += 1

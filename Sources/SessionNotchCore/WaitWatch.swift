@@ -191,3 +191,60 @@ public struct ShortcutCombo: Equatable, Sendable {
         return c.problem == nil ? c : .defaults
     }
 }
+
+/// W-4: the waits that the user visited through the shortcut or a row click. In memory only: the marks never go to
+/// the snapshot, the wire or a file, so they do not pass through an app restart (W-4-9).
+public struct SeenMarks: Equatable, Sendable {
+    /// The wait start (mono) of the visited wait, per row key. A new wait has a new start, so it is unseen.
+    private var marks: [String: TimeInterval] = [:]
+    public init() {}
+
+    /// Events that end a wait or a turn: the mark of that key goes at once (W-4-9). Other events that end a wait
+    /// (PreToolUse, PostToolUse) move the row out of "waits", and the next wait has a new start.
+    public static let endingEvents: Set<String> = ["UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"]
+
+    /// The identity of the row's present wait, or nil when the row does not wait. A restored ("as of") row counts.
+    static func waitKey(_ s: Session) -> TimeInterval? {
+        s.state == .waits ? (s.waitSinceMono ?? s.stateSinceMono) : nil
+    }
+
+    public var count: Int { marks.count }
+
+    public func isSeen(_ s: Session) -> Bool {
+        guard let k = SeenMarks.waitKey(s) else { return false }
+        return marks[s.id] == k
+    }
+
+    /// W-4-2, W-4-6: marks the present wait of the row. A row that does not wait gets no mark.
+    public mutating func mark(_ s: Session) {
+        if let k = SeenMarks.waitKey(s) { marks[s.id] = k }
+    }
+
+    /// W-4-9: an event that ends the wait ends the mark.
+    public mutating func end(on e: HookEvent) {
+        if SeenMarks.endingEvents.contains(e.event) { marks.removeValue(forKey: e.key) }
+    }
+
+    /// Drops every mark whose wait has ended (the row left "waits", started a new wait, or went).
+    public mutating func prune(_ rows: some Sequence<Session>) {
+        var keep: [String: TimeInterval] = [:]
+        for s in rows where isSeen(s) { keep[s.id] = marks[s.id] }
+        marks = keep
+    }
+}
+
+/// W-4: what one press of the shortcut opens.
+public enum ShortcutCycle {
+    /// `visible` is the panel's list in its order. First the oldest unseen wait (W-4-1, W-4-5). With none left, the
+    /// row after `position` among the rows with a desktop link, whatever their state, and after the last row the
+    /// first again (W-4-4). Nil when no row has a link (W-4-10: the shortcut then opens or closes the list).
+    public static func next(_ visible: [Session], seen: SeenMarks, after position: String?) -> Session? {
+        let openable = visible.filter(\.hasDesktopID)
+        if let w = WaitWatch.jumpTarget(openable.filter { !seen.isSeen($0) }) { return w }
+        guard !openable.isEmpty else { return nil }
+        if let p = position, let i = openable.firstIndex(where: { $0.id == p }) {
+            return openable[(i + 1) % openable.count]
+        }
+        return openable[0]
+    }
+}

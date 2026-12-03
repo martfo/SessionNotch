@@ -6,7 +6,9 @@ import SessionNotchCore
 @MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var sessions: [Session] = []
+    /// W-4-3: the visible waits the user has not visited. `seenWaitsCount` holds the visited ones.
     @Published fileprivate(set) var waitsCount = 0
+    @Published fileprivate(set) var seenWaitsCount = 0
     @Published fileprivate(set) var worksCount = 0
     @Published fileprivate(set) var doneCount = 0
     @Published fileprivate(set) var unknownCount = 0
@@ -108,15 +110,25 @@ final class AppModel: ObservableObject {
     /// W-2: while Settings records a new combination, the old one must not fire.
     func pauseShortcut() { _ = applyShortcut?(nil) }
 
-    /// W-2: opens the oldest waiting session that has a desktop link; else opens the list.
+    /// W-4: the waits the user visited, in memory only (never in the snapshot).
+    private(set) var seen = SeenMarks()
+    /// W-4-4: the row the shortcut or a click opened last. In memory only.
+    private(set) var cyclePosition: String?
+
+    /// W-2, W-4: opens the oldest unseen waiting session; with none left, the next row with a link in the list
+    /// order; with no row that has a link, opens or closes the list (W-4-10).
     func jumpToOldestWait() {
-        if let s = WaitWatch.jumpTarget(store.visible(now: .system(), filter: filter)) { open(s) }
-        else { showList?() }
+        if let s = ShortcutCycle.next(store.visible(now: .system(), filter: filter), seen: seen, after: cyclePosition) {
+            open(s)
+        } else {
+            showList?()
+        }
     }
 
     /// W-1: alerts once per wait for each visible row past the limit. Several rows due at once give one alert.
     private func checkAlerts(now: Now) {
-        let rows = store.visible(now: now, filter: filter)
+        // W-4-8: a seen wait gives no alert.
+        let rows = store.visible(now: now, filter: filter).filter { !seen.isSeen($0) }
         let waiting = Set(rows.compactMap { WaitWatch.waitStart($0) != nil ? $0.id : nil })
         alerted = alerted.filter { waiting.contains($0.key) }
         let w = waitSettings
@@ -245,6 +257,7 @@ final class AppModel: ObservableObject {
         let now = Now.system()
         var changed = store.tick(now: now)
         changed = store.apply(event, now: now) || changed
+        seen.end(on: event)   // W-4-9
         if changed { publish() }
         scheduleDeadline()
     }
@@ -255,7 +268,7 @@ final class AppModel: ObservableObject {
         deadlineTimer = nil
         let now = Now.system()
         checkAlerts(now: now)
-        let rows = store.visible(now: now, filter: filter)
+        let rows = store.visible(now: now, filter: filter).filter { !seen.isSeen($0) }
         let w = waitSettings
         let ds = [store.nextDeadline(), store.nextVisibilityChange(now: now, filter: filter),
                   w.alertOn ? WaitWatch.nextDue(rows, after: w.alertAfter, alerted: alerted) : nil,
@@ -278,11 +291,13 @@ final class AppModel: ObservableObject {
     func publish(save: Bool = true) {
         if save { snapshotChanged() }
         let now = Now.system()
-        let c = store.counts(now: now, filter: filter)
+        seen.prune(store.sessions.values)   // W-4-9: a mark ends with its wait
+        let c = store.counts(now: now, filter: filter, seen: seen)
         let visibleCount = c.waits + c.works + c.unknown + c.done
         rowCount = visibleCount
         if expanded || sessions.isEmpty != (visibleCount == 0) { publishRows() }
         set(\.waitsCount, c.waits)
+        set(\.seenWaitsCount, c.seenWaits)
         set(\.worksCount, c.works)
         set(\.doneCount, c.done)
         set(\.unknownCount, c.unknown)
@@ -326,12 +341,24 @@ final class AppModel: ObservableObject {
         guard let url = SessionLink.url(forKey: session.id) else { return }
         expanded = false
         let key = session.id
+        // W-4-2, W-4-6: the app sends the link now, so the present wait counts as visited. The app cannot see
+        // whether the desktop app shows the session.
+        markSeen(session)
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         NSWorkspace.shared.open(url, configuration: config) { _, error in
             guard error != nil else { return }
             DispatchQueue.main.async { [weak self] in self?.markCouldNotOpen(key) }
         }
+    }
+
+    /// W-4: marks the row's present wait as seen and makes it the cycle position.
+    func markSeen(_ session: Session) {
+        cyclePosition = session.id
+        guard let row = store.sessions[session.id] else { return }
+        seen.mark(row)
+        publish(save: false)
+        scheduleDeadline()
     }
 
     func markCouldNotOpen(_ key: String) {
@@ -342,14 +369,16 @@ final class AppModel: ObservableObject {
     // MARK: Row text and the age clock
 
     func text(for s: Session) -> RowText {
-        var t = RowText.make(s, now: displayNow, hideNames: hideNames, longWaitAfter: waitSettings.longWaitAfter)
+        var t = RowText.make(s, now: displayNow, hideNames: hideNames, longWaitAfter: waitSettings.longWaitAfter,
+                             seen: seen.isSeen(s))
         if couldNotOpen.contains(s.id) { t.state = "could not open" }
         return t
     }
 
     private func ageStrings(_ now: Now) -> [String] {
         sessions.map {
-            let t = RowText.make($0, now: now, hideNames: hideNames, longWaitAfter: waitSettings.longWaitAfter)
+            let t = RowText.make($0, now: now, hideNames: hideNames, longWaitAfter: waitSettings.longWaitAfter,
+                                 seen: seen.isSeen($0))
             return t.age + t.state + (t.longWait ? "!" : "")
         }
     }
@@ -465,6 +494,8 @@ final class AppModel: ObservableObject {
         }
         store.setPossibleQuestionAsWait(waitSettings.possibleQuestionAsWait, now: Now(mono: base, wall: Date()))
         store.tick(now: Now(mono: base, wall: Date()))   // the silent sample row turns "unknown" (DF-3)
+        // W-4: the user visited the question row 0001, so it shows "waits · seen".
+        if let row = store.sessions["local_00000000-0000-4000-8000-000000000001"] { seen.mark(row) }
         publish(save: false)
     }
 }
