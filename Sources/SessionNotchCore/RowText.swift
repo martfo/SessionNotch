@@ -22,7 +22,10 @@ public struct RowText: Equatable, Sendable {
     static func makeBase(_ s: Session, now: Now, hideNames: Bool, timeZone: TimeZone) -> RowText {
         let state: String
         switch s.state {
-        case .waits: state = s.questionWaiting == true ? "question for you" : "waits for you"
+        case .waits:
+            // D20 wins over D21 (U10-3).
+            state = s.questionWaiting == true ? "question for you"
+                  : s.possibleQuestion == true ? "possible question" : "waits for you"
         case .done: state = "done"
         case .works: state = "works"
         case .unknown:

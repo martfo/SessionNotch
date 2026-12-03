@@ -80,6 +80,9 @@ public struct Session: Codable, Equatable, Sendable, Identifiable {
     public var questionPending: Bool?
     /// D20 (U9): the turn ended with a question for the user, so the row waits. Cleared by the next turn or tool.
     public var questionWaiting: Bool?
+    /// D21 (U10): the turn ended with a message whose last character is a question mark, and no wrap-up question.
+    /// Cleared by the next turn or tool. It makes the row wait while the user's switch is on (U10-5).
+    public var possibleQuestion: Bool?
 
     /// The last path component of the project folder, else of the first cwd (U3).
     public var folderName: String {
@@ -102,6 +105,10 @@ public struct SessionStore: Codable, Equatable, Sendable {
     public private(set) var hidden: Set<String> = []
     /// Payload session ids per key that started fresh while another process held the key (AC1.2-12).
     public private(set) var ignoredSessionIDs: [String: Set<String>] = [:]
+    /// D21 (U10-5): the user's switch "Show a possible question as a wait". Not saved in the snapshot.
+    public private(set) var possibleQuestionAsWait = true
+
+    enum CodingKeys: String, CodingKey { case sessions, hidden, ignoredSessionIDs }
 
     /// A request for a tool that does not show a question waits this long before the row shows "waits" (D9,
     /// AC1.2-13). The one named constant. The final value comes from real use (AC1.2-22).
@@ -190,6 +197,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
                 s.waitWithoutRequest = false
                 s.questionPending = nil
                 s.questionWaiting = nil
+                s.possibleQuestion = nil
                 setState(&s, .done, e, now)
                 touch(&s, e, now)
                 sessions[key] = s
@@ -211,11 +219,13 @@ public struct SessionStore: Codable, Equatable, Sendable {
             s.waitWithoutRequest = false
             s.questionPending = nil
             s.questionWaiting = nil
+            s.possibleQuestion = nil
             base = .works
             if s.state != .works || isNew { s.turnStartMono = now.mono }
         case "PreToolUse":
             s.waitWithoutRequest = false
             s.questionWaiting = nil
+            s.possibleQuestion = nil
             if tool == HookEvent.wrapUpTool, let q = e.question { s.questionPending = q }
             if let t = tool, SessionStore.questionTools.contains(t) {
                 s.requests[t] = OpenRequest(since: s.requests[t]?.since ?? now.mono, waiting: true)
@@ -224,6 +234,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
         case "PostToolUse", "PostToolUseFailure", "PermissionDenied":
             s.waitWithoutRequest = false
             s.questionWaiting = nil
+            s.possibleQuestion = nil
             if e.event == "PostToolUse", tool == HookEvent.wrapUpTool, let q = e.question { s.questionPending = q }
             if let t = tool { s.requests.removeValue(forKey: t) }
             if e.event == "PostToolUse" { s.lastPostToolUseMono = now.mono }
@@ -250,7 +261,9 @@ public struct SessionStore: Codable, Equatable, Sendable {
             // D20 (U9): a turn that ends with a wrap-up question waits for the user.
             s.questionWaiting = (e.event == "Stop" && s.questionPending == true) ? true : nil
             s.questionPending = nil
-            base = s.questionWaiting == true ? .waits : .done
+            // D21 (U10-3): a message that ends with a question mark, when no wrap-up question is set. A D20 flag wins.
+            s.possibleQuestion = (e.event == "Stop" && s.questionWaiting != true && e.textQuestion == true) ? true : nil
+            base = SessionStore.waitsForAnswer(s, possibleQuestionAsWait) ? .waits : .done
         case "SubagentStop":
             // AC1.2-16: no state change, whatever the agent type. DF-7: an "unknown" row is in a turn again.
             base = s.state == .unknown ? .works : nil
@@ -258,7 +271,7 @@ public struct SessionStore: Codable, Equatable, Sendable {
             return false
         }
 
-        let target = SessionStore.target(for: s, base: base)
+        let target = SessionStore.target(for: s, base: base, possibleQuestionAsWait: possibleQuestionAsWait)
         if target == .works && (s.state == .done || s.state == .unknown) && !isNew { s.turnStartMono = now.mono }
         setState(&s, target, e, now, isNew: isNew)
         touch(&s, e, now)
@@ -281,8 +294,15 @@ public struct SessionStore: Codable, Equatable, Sendable {
         }
     }
 
-    static func target(for s: Session, base: SessionState?) -> SessionState {
-        if s.waitWithoutRequest || s.questionWaiting == true || s.requests.values.contains(where: \.waiting) { return .waits }
+    /// D20, D21: the turn ended with a question for the user (a wrap-up question, or a possible one when the switch is on).
+    static func waitsForAnswer(_ s: Session, _ possibleQuestionAsWait: Bool) -> Bool {
+        s.questionWaiting == true || (possibleQuestionAsWait && s.possibleQuestion == true)
+    }
+
+    static func target(for s: Session, base: SessionState?, possibleQuestionAsWait: Bool = true) -> SessionState {
+        if s.waitWithoutRequest || waitsForAnswer(s, possibleQuestionAsWait) || s.requests.values.contains(where: \.waiting) {
+            return .waits
+        }
         if let base { return base }
         if s.state == .waits { return .works }
         return s.state
@@ -410,6 +430,27 @@ public struct SessionStore: Codable, Equatable, Sendable {
     /// Hides every row in "done" (menu "Clear done rows").
     public mutating func clearDone() {
         for s in sessions.values where s.state == .done { hide(s.id) }
+    }
+
+    // MARK: - D21 switch (U10-5)
+
+    /// Applies the user's switch. Rows that hold a possible question move between "waits" and "done" at once.
+    /// The move does not count as a new wait entry, so it does not pulse. Returns true when a row changed.
+    @discardableResult
+    public mutating func setPossibleQuestionAsWait(_ on: Bool, now: Now) -> Bool {
+        possibleQuestionAsWait = on
+        var changed = false
+        for (key, var s) in sessions where s.possibleQuestion == true && s.asOf == nil {
+            let other = s.waitWithoutRequest || s.questionWaiting == true || s.requests.values.contains(where: \.waiting)
+            if on && s.state == .done {
+                s.state = .waits; s.stateSinceMono = now.mono; s.waitSinceMono = now.mono
+            } else if !on && s.state == .waits && !other {
+                s.state = .done; s.stateSinceMono = now.mono; s.waitSinceMono = nil
+            } else { continue }
+            sessions[key] = s
+            changed = true
+        }
+        return changed
     }
 
     // MARK: - Order (AC1.3-13)

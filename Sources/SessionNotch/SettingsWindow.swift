@@ -223,6 +223,10 @@ struct SettingsView: View {
                     ForEach(WaitSettings.longWaitChoices, id: \.self) { Text(verbatim: "\($0) min").tag($0) }
                 }
                 .accessibilityLabel("Show the long wait colour after this many minutes")
+                Toggle("Show a possible question as a wait", isOn: wait(\.possibleQuestionAsWait))
+                    .accessibilityLabel("Show a possible question as a wait")
+                Text(verbatim: "A turn whose last message ends with a question mark shows \"possible question\". This is an estimate: a closing courtesy question also counts, and a question in the middle of a message does not.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("A shortcut opens the oldest waiting session", isOn: wait(\.shortcutOn))
                     .accessibilityLabel("A keyboard shortcut opens the oldest waiting session")
                 HStack {

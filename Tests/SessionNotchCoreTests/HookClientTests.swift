@@ -192,12 +192,17 @@ func percentile(_ xs: [Double], _ p: Double) -> Double {
         #expect(waitUntil { server.bytes.split(separator: 0x0A).count == keySets.count })
         let wire = String(decoding: server.bytes, as: UTF8.self)
         for m in all { #expect(!wire.contains(m), "marker \(m) on the wire") }
-        // Every wire line holds only the AC1.1-1 keys.
+        // Every wire line holds only the AC1.1-1 keys, plus the D20 and D21 booleans (never text).
         let allowedWire: Set<String> = ["v", "event", "key", "session_id", "cwd", "permission_mode", "tool",
-                                        "notification_type", "source", "reason", "agent_type", "title", "ts"]
+                                        "notification_type", "source", "reason", "agent_type", "title", "ts",
+                                        "question", "text_question"]
         for line in server.bytes.split(separator: 0x0A) {
             let o = try JSONSerialization.jsonObject(with: Data(line)) as! [String: Any]
             #expect(Set(o.keys).isSubset(of: allowedWire), "\(o.keys)")
+            for k in ["question", "text_question"] where o[k] != nil {
+                #expect(o[k] is Bool && (o[k] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() } == true, "\(k)")
+            }
+            if o["text_question"] != nil { #expect(o["event"] as? String == "Stop") }
         }
         let files = try FileManager.default.subpathsOfDirectory(atPath: work)
         #expect(files.isEmpty, "the hook wrote \(files)")

@@ -27,15 +27,23 @@ enum UISelfTest {
         check("AC1.3-15 age timer stops when the list closes", !model.ageTimerRunning)
 
         let rows = model.sessions
-        // U5: the 7 sample rows include 2 old "done" rows, which the default list does not show.
-        check("U5 sample list shows 6 rows, no done row", rows.count == 6 && !rows.contains { $0.state == .done },
+        // U5: the 9 sample rows include 2 old "done" rows, which the default list does not show.
+        check("U5 sample list shows 7 rows, no done row", rows.count == 7 && !rows.contains { $0.state == .done },
               "\(rows.count)")
         let defaultFilter = model.filter
         model.expanded = true
         model.setFilterForRun(ListFilter(showDone: true))
-        check("U5 Show done sessions shows all 8 rows", model.sessions.count == 8, "\(model.sessions.count)")
+        check("U5 Show done sessions shows all 9 rows", model.sessions.count == 9, "\(model.sessions.count)")
         check("U9 the sample question row shows 'question for you'",
               model.sessions.contains { model.text(for: $0).state == "question for you" })
+        check("U10 the sample plain-text question row shows 'possible question'",
+              model.sessions.contains { model.text(for: $0).state == "possible question" })
+        // U10-5: the switch off turns that row "done"; on again, it waits.
+        model.setWaitSettingsForRun(WaitSettings(possibleQuestionAsWait: false))
+        let offOK = model.sessions.contains { $0.id.hasSuffix("0009") && $0.state == .done }
+        model.setWaitSettingsForRun(.defaults)
+        check("U10-5 the switch moves the possible question between done and waits",
+              offOK && model.sessions.contains { $0.id.hasSuffix("0009") && $0.state == .waits })
         model.setFilterForRun(defaultFilter)
         // W-3: the sample row that has waited about 10 min shows the long-wait flag at a 5 min limit; the 95 s and 200 s rows do not.
         model.setWaitSettingsForRun(WaitSettings(longWaitAfter: 300))

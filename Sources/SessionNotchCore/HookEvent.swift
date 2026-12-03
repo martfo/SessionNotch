@@ -34,6 +34,10 @@ public struct HookEvent: Codable, Equatable, Sendable {
     /// PostToolUse of `wrapUpTool`; nil on every other event. The question text itself is never read into this
     /// type, so it cannot reach the wire.
     public var question: Bool?
+    /// D21 (U10): true when the last assistant message of the turn ends with a question mark. Only on Stop; nil on
+    /// every other event. The message text is read in memory by the hook program and never kept: this type holds
+    /// only the boolean, so the text, a part of it, its length or a hash cannot reach the wire.
+    public var textQuestion: Bool?
     /// Seconds since 1970, set by the hook client (wall clock of the client).
     public var ts: Double
 
@@ -42,6 +46,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case v, event, key, cwd, project, tool, source, reason, title, question, ts
+        case textQuestion = "text_question"
         case sessionID = "session_id"
         case permissionMode = "permission_mode"
         case notificationType = "notification_type"
@@ -51,7 +56,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
     public init(event: String, key: String, sessionID: String? = nil, cwd: String? = nil, project: String? = nil,
                 permissionMode: String? = nil, tool: String? = nil, notificationType: String? = nil,
                 source: String? = nil, reason: String? = nil, agentType: String? = nil, title: String? = nil,
-                question: Bool? = nil, ts: Double = Date().timeIntervalSince1970) {
+                question: Bool? = nil, textQuestion: Bool? = nil, ts: Double = Date().timeIntervalSince1970) {
         self.v = HookEvent.protocolVersion
         self.event = event
         self.key = key
@@ -66,6 +71,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
         self.agentType = agentType
         self.title = title
         self.question = question
+        self.textQuestion = textQuestion
         self.ts = ts
     }
 
@@ -147,6 +153,7 @@ public struct HookEvent: Codable, Equatable, Sendable {
         e.agentType = HookEvent.clean(agentType, max: HookEvent.maxAgentTypeLength)
         e.title = HookEvent.clean(title, max: HookEvent.maxTitleLength)
         if !(e.tool == HookEvent.wrapUpTool && (e.event == "PreToolUse" || e.event == "PostToolUse")) { e.question = nil }
+        if e.event != "Stop" { e.textQuestion = nil }   // D21: Stop only; StopFailure is not a question (U10-4)
         return e
     }
 
@@ -173,6 +180,10 @@ public struct HookEvent: Codable, Equatable, Sendable {
             let input = obj["tool_input"] as? [String: Any]
             question = (input?["ask"] as? String).map { !$0.allSatisfy(\.isWhitespace) } ?? false
         }
+        // D21: on Stop only, derive one boolean from `last_assistant_message`. No other field is read, and the text
+        // is not kept: only whether its last character (after white space and closing markup) is a question mark.
+        var textQuestion: Bool?
+        if event == "Stop" { textQuestion = (obj["last_assistant_message"] as? String).map(endsWithQuestion) ?? false }
         var project = environment["CLAUDE_PROJECT_DIR"]
         if project?.isEmpty == true { project = nil }
         let e = HookEvent(event: event, key: host ?? sid, sessionID: sid, cwd: str("cwd"), project: project,
@@ -181,8 +192,24 @@ public struct HookEvent: Codable, Equatable, Sendable {
                           source: event == "SessionStart" ? str("source") : nil,
                           reason: event == "SessionEnd" ? str("reason") : nil,
                           agentType: str("agent_type"), title: str("session_title"), question: question,
+                          textQuestion: textQuestion,
                           ts: (now.timeIntervalSince1970 * 1000).rounded() / 1000)
         return e.sanitized()
+    }
+
+    // MARK: - D21: the question-mark rule (U10-1)
+
+    /// Characters skipped at the end before the check: white space and closing markup.
+    static let closingMarkup: Set<Character> = ["*", "_", "`", "~", ")", "]", "}", "\"", "'", "\u{201D}", "\u{2019}", "\u{BB}"]
+
+    /// True when the last character that is not white space or closing markup is "?" or the full-width "？".
+    /// It looks only at the end of the text and returns one boolean.
+    public static func endsWithQuestion(_ text: String) -> Bool {
+        for c in text.reversed() {
+            if c.isWhitespace || closingMarkup.contains(c) { continue }
+            return c == "?" || c == "\u{FF1F}"
+        }
+        return false
     }
 
     // MARK: - Wire format: one JSON object per line

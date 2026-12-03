@@ -13,11 +13,14 @@ public struct WaitSettings: Equatable, Sendable {
     public var longWaitAfter: TimeInterval
     /// W-2: the global shortcut that opens the oldest waiting session.
     public var shortcutOn: Bool
+    /// D21 (U10-5): a turn that ends with a question mark in plain text shows as a wait ("possible question").
+    public var possibleQuestionAsWait: Bool
 
     public init(alertOn: Bool = true, alertAfter: TimeInterval = 180, sound: Bool = true, notification: Bool = false,
-                longWaitAfter: TimeInterval = 600, shortcutOn: Bool = true) {
+                longWaitAfter: TimeInterval = 600, shortcutOn: Bool = true, possibleQuestionAsWait: Bool = true) {
         self.alertOn = alertOn; self.alertAfter = alertAfter; self.sound = sound; self.notification = notification
         self.longWaitAfter = longWaitAfter; self.shortcutOn = shortcutOn
+        self.possibleQuestionAsWait = possibleQuestionAsWait
     }
 
     public static let defaults = WaitSettings()
@@ -27,7 +30,8 @@ public struct WaitSettings: Equatable, Sendable {
 
     /// Reads saved values with fallbacks: a missing or unknown value gives the default.
     public static func read(alertOn: Bool?, alertAfterMin: Int?, sound: Bool?, notification: Bool?,
-                            longWaitAfterMin: Int?, shortcutOn: Bool?) -> WaitSettings {
+                            longWaitAfterMin: Int?, shortcutOn: Bool?,
+                            possibleQuestionAsWait: Bool? = nil) -> WaitSettings {
         let d = WaitSettings.defaults
         func minutes(_ m: Int?, _ choices: [Int], _ fallback: TimeInterval) -> TimeInterval {
             guard let m, choices.contains(m) else { return fallback }
@@ -37,7 +41,8 @@ public struct WaitSettings: Equatable, Sendable {
                             alertAfter: minutes(alertAfterMin, alertChoices, d.alertAfter),
                             sound: sound ?? d.sound, notification: notification ?? d.notification,
                             longWaitAfter: minutes(longWaitAfterMin, longWaitChoices, d.longWaitAfter),
-                            shortcutOn: shortcutOn ?? d.shortcutOn)
+                            shortcutOn: shortcutOn ?? d.shortcutOn,
+                            possibleQuestionAsWait: possibleQuestionAsWait ?? d.possibleQuestionAsWait)
     }
 }
 

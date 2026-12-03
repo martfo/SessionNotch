@@ -39,7 +39,8 @@ final class AppModel: ObservableObject {
         sound: UserDefaults.standard.object(forKey: "alertSound") as? Bool,
         notification: UserDefaults.standard.object(forKey: "alertNotification") as? Bool,
         longWaitAfterMin: UserDefaults.standard.object(forKey: "longWaitAfterMin") as? Int,
-        shortcutOn: UserDefaults.standard.object(forKey: "shortcutOn") as? Bool)
+        shortcutOn: UserDefaults.standard.object(forKey: "shortcutOn") as? Bool,
+        possibleQuestionAsWait: UserDefaults.standard.object(forKey: "possibleQuestionAsWait") as? Bool)
     /// W-1: plays the sound and posts the notification. Set by the app delegate; nil in the core tests.
     var alerter: WaitAlerter?
     /// W-1: the wait start already alerted, per row key, so each wait alerts once.
@@ -59,6 +60,8 @@ final class AppModel: ObservableObject {
         d.set(w.notification, forKey: "alertNotification")
         d.set(Int(w.longWaitAfter / 60), forKey: "longWaitAfterMin")
         d.set(w.shortcutOn, forKey: "shortcutOn")
+        d.set(w.possibleQuestionAsWait, forKey: "possibleQuestionAsWait")
+        if w.possibleQuestionAsWait != old.possibleQuestionAsWait { applyPossibleQuestionMode() }
         if w.notification && !old.notification { alerter?.requestNotificationPermission() }
         if w.shortcutOn != old.shortcutOn { refreshShortcut() }
         displayNow = .system()
@@ -66,7 +69,17 @@ final class AppModel: ObservableObject {
     }
 
     /// For the UI self-test: changes the wait settings for this run only (never saved).
-    func setWaitSettingsForRun(_ w: WaitSettings) { waitSettings = w; scheduleDeadline() }
+    func setWaitSettingsForRun(_ w: WaitSettings) {
+        let modeChanged = w.possibleQuestionAsWait != waitSettings.possibleQuestionAsWait
+        waitSettings = w
+        if modeChanged { applyPossibleQuestionMode() }
+        scheduleDeadline()
+    }
+
+    /// D21 (U10-5): gives the store the user's switch; rows with a possible question move at once.
+    private func applyPossibleQuestionMode() {
+        if store.setPossibleQuestionAsWait(waitSettings.possibleQuestionAsWait, now: .system()) { publish() }
+    }
     /// W-2: the key combination, saved only when the user records one in Settings.
     @Published private(set) var shortcutCombo = ShortcutCombo.read(
         keyCode: UserDefaults.standard.object(forKey: "shortcutKeyCode") as? Int,
@@ -223,7 +236,8 @@ final class AppModel: ObservableObject {
 
     func receive(_ event: HookEvent) {
         if logEvents {
-            print("event \(event.event) key=\(event.key) tool=\(event.tool ?? "-") note=\(event.notificationType ?? "-") mode=\(event.permissionMode ?? "-")")
+            print("event \(event.event) key=\(event.key) tool=\(event.tool ?? "-") note=\(event.notificationType ?? "-") mode=\(event.permissionMode ?? "-")"
+                  + (event.textQuestion.map { " text_question=\($0)" } ?? ""))
             fflush(stdout)
         }
         if rejectTestIDs && (HookEvent.isTestID(event.key) || HookEvent.isTestID(event.sessionID)) { return }
@@ -382,6 +396,7 @@ final class AppModel: ObservableObject {
         snapshotURL = url
         store = Snapshot.read(from: url, now: .system())
         if rejectTestIDs { store.removeRows { HookEvent.isTestID($0.id) || HookEvent.isTestID($0.sessionID) } }
+        store.setPossibleQuestionAsWait(waitSettings.possibleQuestionAsWait, now: .system())
         publish(save: false)
         scheduleDeadline()
     }
@@ -440,6 +455,15 @@ final class AppModel: ObservableObject {
                                   title: "Plan the release", question: q, ts: Double(i + 1)),
                         now: Now(mono: t, wall: Date().addingTimeInterval(t - base)))
         }
+        // D21 (U10): one sample turn that ended with a question mark in plain text.
+        let pk = "local_00000000-0000-4000-8000-000000000009", ps = "sample-0009"
+        for (i, (name, tq)) in [("UserPromptSubmit", nil), ("Stop", true)].enumerated() as EnumeratedSequence<[(String, Bool?)]> {
+            let t = base - 120 + Double(i)
+            store.apply(HookEvent(event: name, key: pk, sessionID: ps, cwd: "/Users/demo/Scripts/garden", title: "Plan the beds",
+                                  textQuestion: tq, ts: Double(i + 1)),
+                        now: Now(mono: t, wall: Date().addingTimeInterval(t - base)))
+        }
+        store.setPossibleQuestionAsWait(waitSettings.possibleQuestionAsWait, now: Now(mono: base, wall: Date()))
         store.tick(now: Now(mono: base, wall: Date()))   // the silent sample row turns "unknown" (DF-3)
         publish(save: false)
     }

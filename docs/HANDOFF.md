@@ -19,6 +19,12 @@ named in comments come from the project's design documents, which are not part o
   permission) that opens the oldest waiting desktop session or else the list, and a waiting row's age counted from the
   start of its wait with a "long wait" colour past a limit. Only the live instance (no `--data-dir`, no `--sample`)
   alerts and registers the shortcut, so probe and test runs stay silent.
+- Possible question (D21, U10): on Stop only, the hook program reads `last_assistant_message` in memory and sends one
+  boolean, `text_question`: the last character that is not white space or closing markup is `?` or `？`. The wire,
+  snapshot (`possibleQuestion`), logs and evidence hold only the boolean. The row shows "possible question" and waits
+  while Settings → "Show a possible question as a wait" is on; a D20 wrap-up question wins. It ends at the next
+  UserPromptSubmit, PreToolUse or PostToolUse. Known limit (U10-6): the value is an estimate. A closing courtesy
+  question gives "waits"; a question in the middle of a message gives "done".
 - `swift test` runs zero tests with the Command Line Tools; the tests are the executable target `SessionNotchTests`
   (see Package.swift). `./test.sh` also builds the debug and release hook clients, because tests run them.
 - `scratch/` (gitignored) holds a local hook test folder for `claude -p` runs; its `.claude/settings.json` is a copy
@@ -30,7 +36,8 @@ named in comments come from the project's design documents, which are not part o
 
 One JSON line per event over `~/Library/Application Support/SessionNotch/events.sock`. Fields: `v` (2), `event`,
 `key` (`local_…` id from env `CLAUDE_CODE_HOST_SESSION_ID`, else the payload session id), `session_id`, `cwd`,
-`permission_mode`, `tool`, `notification_type`, `source`, `reason`, `agent_type`, `title`, `ts`. Fixed sets for
+`permission_mode`, `tool`, `notification_type`, `source`, `reason`, `agent_type`, `title`, `ts`, and the booleans
+`question` (D20, wrap-up only) and `text_question` (D21, Stop only). Fixed sets for
 event, source, reason, notification type and permission mode; limits 200 (tool, agent type), 120 (title), 1024 (cwd).
 The app checks the same on receive. Only a debug build honours `SESSIONNOTCH_SOCKET`.
 
