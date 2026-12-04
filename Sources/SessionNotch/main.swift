@@ -10,8 +10,10 @@
 //   --print-window-info   print the panel window number and frame to stdout after start (for screenshots)
 //   --data-dir <folder>   socket, snapshot and lock in this folder (tests); default ~/Library/Application Support/SessionNotch
 //   --settings <file>     the Claude settings file to check for hooks; default ~/.claude/settings.json
+//   --print-login-item-status   print the login item status that macOS reports and quit (reads only)
 //   --install-hooks / --uninstall-hooks: see Installer.swift (no UI)
 import AppKit
+import ServiceManagement
 import SessionNotchCore
 
 struct Options {
@@ -105,7 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.show()
         if options.has("--expanded") { panel.setExpanded(true) }
         setUpStatusItem()
-        settingsWindow = SettingsWindowController(model: model)
+        // L-1-8: only the live instance may register or remove the login item.
+        settingsWindow = SettingsWindowController(model: model, loginItemAllowed: live)
         model.openSettings = { [weak self] in self?.settingsWindow?.show() }
         model.showMenu = { [weak self] in
             guard let menu = self?.statusItem.menu else { return }
@@ -128,7 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if options.has("--print-window-info") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
                 let f = panel.frame
-                print("window=\(panel.windowNumber) frame=\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height)) pid=\(getpid())")
+                print("window=\(panel.windowNumber) frame=\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height)) pid=\(getpid())"
+                      + (settingsWindow?.contentWindow.map { $0.isVisible ? " settings=\($0.windowNumber)" : "" } ?? ""))
                 fflush(stdout)
             }
         }
@@ -216,6 +220,14 @@ if let i = CommandLine.arguments.firstIndex(of: "--replay"), i + 1 < CommandLine
     for s in store.sessions.values.sorted(by: { $0.id < $1.id }) {
         print("\(s.id) \(s.state.rawValue) \(s.folderName) \(s.title ?? "-")")
     }
+    exit(0)
+}
+
+/// `--print-login-item-status`: prints the status that macOS reports for this app's login item and quits (L-1-9).
+/// It only reads; it never registers or removes the item. No UI, no socket.
+if options.has("--print-login-item-status") {
+    let s = MainActor.assumeIsolated { LoginItemMonitor.describe(SMAppService.mainApp.status) }
+    print("login item status: \(s)")
     exit(0)
 }
 

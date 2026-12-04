@@ -71,6 +71,14 @@ enum UISelfTest {
         check("W-4-1 the next press opens the oldest unseen wait",
               ShortcutCycle.next(model.sessions, seen: model.seen, after: model.cyclePosition)?.id
                   == "local_00000000-0000-4000-8000-000000000003")
+        // L-1-8: a test run shows the login item switch disabled and never calls register or unregister.
+        if let li = delegate.settingsWindow?.loginItem {
+            li.userSet(true)   // must do nothing in a test run
+            check("L-1-8 a test run cannot change the login item", !li.allowed && !li.ui.switchEnabled
+                  && li.ui.note == LoginItemUI.testRunNote, "\(LoginItemMonitor.read())")
+        } else {
+            check("L-1-8 a test run cannot change the login item", false, "no Settings window controller")
+        }
         model.expanded = false
         let saved = UserDefaults.standard.object(forKey: "hideNames") as? Bool
         model.hideNames = true

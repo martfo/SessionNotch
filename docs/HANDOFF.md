@@ -25,6 +25,12 @@ named in comments come from the project's design documents, which are not part o
   from the unseen waits. A press opens the oldest unseen wait; with none left, the next row with a link in the list
   order, wrapping to the top. The mark ends with the wait (and at once on UserPromptSubmit, Stop, StopFailure,
   SessionEnd). The app marks when it sends the link; it cannot see whether the desktop app shows the session.
+- Login item (L-1, `LoginItem.swift` in both targets): Settings → General → "Start SessionNotch at login", off by
+  default. It uses only `SMAppService.mainApp` (no helper, no LaunchAgents file, no script) and starts the app where it
+  is. The switch shows the status macOS reports, re-read when Settings becomes active; only the user's click calls
+  register or unregister. Probe, sample and test runs disable the switch. "Reset to defaults" does not touch it.
+  `SessionNotch --print-login-item-status` only reads the status. Before any registration it reads `notFound`, not
+  `notRegistered`, so the UI shows that state as a plain "off" line.
 - Possible question (D21, U10): on Stop only, the hook program reads `last_assistant_message` in memory and sends one
   boolean, `text_question`: the last character that is not white space or closing markup is `?` or `？`. The wire,
   snapshot (`possibleQuestion`), logs and evidence hold only the boolean. The row shows "possible question" and waits

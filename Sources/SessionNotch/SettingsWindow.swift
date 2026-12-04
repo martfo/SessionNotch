@@ -2,19 +2,24 @@ import AppKit
 import SwiftUI
 import SessionNotchCore
 
-/// S-2: one native Settings window. Sections in this order: Position, Waiting sessions, List, Privacy, Hooks, Sources,
-/// About.
+/// S-2: one native Settings window. Sections in this order: General, Position, Waiting sessions, List, Privacy, Hooks,
+/// Sources, About.
 /// S-9: the only window of the app that takes the keyboard. S-6: it never runs the installer.
 @MainActor
 final class SettingsWindowController {
     private var window: NSWindow?
     let model: AppModel
     let menuDetection = MenuDetectionMonitor()
-    init(model: AppModel) { self.model = model }
+    /// L-1: the login item. `allowed` is false in probe, sample and test runs (L-1-8).
+    let loginItem: LoginItemMonitor
+    init(model: AppModel, loginItemAllowed: Bool) {
+        self.model = model
+        loginItem = LoginItemMonitor(allowed: loginItemAllowed)
+    }
 
     func show() {
         if window == nil {
-            let host = NSHostingController(rootView: SettingsView(model: model, menuDetection: menuDetection,
+            let host = NSHostingController(rootView: SettingsView(model: model, menuDetection: menuDetection, loginItem: loginItem,
                                                                   close: { [weak self] in self?.window?.close() }))
             let w = NSWindow(contentViewController: host)
             w.title = "SessionNotch Settings"
@@ -25,13 +30,14 @@ final class SettingsWindowController {
             window = w
             // S-26: re-read the trust state when the window becomes active, and on a timer while it shows.
             NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.menuDetection.refresh() }
+                MainActor.assumeIsolated { self?.menuDetection.refresh(); self?.loginItem.refresh() }
             }
             NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.menuDetection.stop() }
             }
         }
         menuDetection.start()
+        loginItem.refresh()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -126,6 +132,7 @@ struct DisplayChoice: Hashable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var menuDetection: MenuDetectionMonitor
+    @ObservedObject var loginItem: LoginItemMonitor
     @StateObject private var recorder = ShortcutRecorder()
     let close: () -> Void
 
@@ -167,6 +174,25 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("General") {
+                // L-1: the switch shows what macOS reports; only the user's click changes it.
+                Toggle(LoginItemUI.title, isOn: Binding(get: { loginItem.ui.isOn }, set: { loginItem.userSet($0) }))
+                    .disabled(!loginItem.ui.switchEnabled)
+                    .accessibilityLabel(LoginItemUI.title)
+                if let note = loginItem.ui.note {
+                    HStack {
+                        Text(verbatim: note).font(.caption)
+                            .foregroundStyle(loginItem.ui.showsSettingsButton ? Color.orange : Color.secondary)
+                        Spacer()
+                        if loginItem.ui.showsSettingsButton {
+                            Button(LoginItemUI.buttonTitle) { loginItem.openLoginItemsSettings() }
+                                .accessibilityLabel("Open System Settings at Login Items")
+                        }
+                    }
+                }
+                Text(verbatim: LoginItemUI.help).font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: LoginItemUI.resetNote).font(.caption).foregroundStyle(.secondary)
+            }
             Section("Position") {
                 Picker("Position", selection: position) {
                     ForEach(PanelPosition.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
